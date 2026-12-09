@@ -46,8 +46,10 @@ Configure these server-only variables in `.env.local` (see [`.env.example`](.env
 | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Required for live AI reasoning | Google AI Studio API key used server-side via `@google/genai`. When unset, ChangeImpact AI gracefully returns an `unavailable` AI status and completes deterministic static analysis only. |
 | `GEMINI_MODEL` | Required for live AI reasoning | Explicit Gemini model identifier (no hardcoded fallback). Verify current supported models on the official [Gemini API Models & Deprecations docs](https://ai.google.dev/gemini-api/docs/models). |
-| `GITHUB_TOKEN` | Required for reliable live PR demos | Read-only GitHub Personal Access Token raising REST API quota from 60 req/hr (unauthenticated IP pool) to 5,000 req/hr (`2 + 2N` calls per PR, up to 32 calls at `maxFiles = 15`). |
+| `GITHUB_TOKEN` | Required for reliable live PR demos | Read-only GitHub Personal Access Token (fine-grained PAT with `Metadata` / `Contents` / `Pull requests` read-only, or classic `public_repo`) raising REST API quota from 60 req/hr (unauthenticated IP pool) to 5,000 req/hr (`2 + 2N` calls per PR, up to 32 calls at `maxFiles = 15`). |
 | `OSV_API_BASE_URL` | Optional | Defaults to `https://api.osv.dev` (must use `https://`). |
+
+After configuring `.env.local`, open `/selfcheck` and click **Verify Live Connectivity** (`GET /api/selfcheck?verify=live`) to run minimal server-side read-only probes (`models.get` for Gemini, `GET /rate_limit` for GitHub) without consuming inference tokens or core GitHub quota.
 
 ---
 

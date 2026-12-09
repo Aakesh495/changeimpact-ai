@@ -460,4 +460,52 @@ describe('GitHubClient', () => {
     expect(parseRetryAfterSeconds('Wed, 09 Dec 2026 10:00:30 GMT', nowMs)).toBe(30);
     expect(getSharedGitHubClient()).toBe(getSharedGitHubClient());
   });
+
+  it('verifies read-only GitHub connectivity via GET /rate_limit for configured, valid, and invalid tokens', async () => {
+    const unconf = new GitHubClient({ token: '' });
+    const unconfRes = await unconf.verifyConnectivity();
+    expect(unconfRes.status).toBe('not_configured');
+    expect(unconfRes.ok).toBe(false);
+
+    const token = 'ghp_probe_valid_token_12345';
+    const validClient = new GitHubClient({
+      token,
+      fetchImpl: async (input, init) => {
+        expect(String(input)).toBe('https://api.github.com/rate_limit');
+        expect(init?.method).toBe('GET');
+        expect((init?.headers as Record<string, string>)?.Authorization).toBe(`Bearer ${token}`);
+        return new Response(
+          JSON.stringify({
+            resources: {
+              core: { limit: 5000, used: 12, remaining: 4988, reset: 1796800000 },
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              'x-ratelimit-limit': '5000',
+              'x-ratelimit-remaining': '4988',
+              'x-ratelimit-reset': '1796800000',
+            },
+          },
+        );
+      },
+    });
+    const okRes = await validClient.verifyConnectivity();
+    expect(okRes.status).toBe('passed');
+    expect(okRes.ok).toBe(true);
+    expect(okRes.rateLimit?.remaining).toBe(4988);
+    expect(okRes.rateLimit?.limit).toBe(5000);
+
+    const expiredToken = 'ghp_expired_probe_secret_98765';
+    const expiredClient = new GitHubClient({
+      token: expiredToken,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ message: 'Bad credentials' }), { status: 401 }),
+    });
+    const failRes = await expiredClient.verifyConnectivity();
+    expect(failRes.status).toBe('failed');
+    expect(failRes.ok).toBe(false);
+    expect(failRes.message).not.toContain(expiredToken);
+  });
 });

@@ -97,7 +97,17 @@ describe('Phase 9 UI & Accessibility Suite', () => {
             },
             {
               criterion: 'B. Security',
-              checks: [{ id: 'sec', label: 'Env isolation', status: 'needs_attention', details: 'keys unset' }],
+              checks: [
+                { id: 'sec', label: 'Credential isolation', status: 'passed', details: 'ok' },
+                { id: 'gem', label: 'Gemini connectivity', status: 'not_configured', details: 'unset' },
+                { id: 'gh', label: 'GitHub connectivity', status: 'needs_attention', details: 'verify live' },
+              ],
+            },
+            {
+              criterion: 'D. Testing',
+              checks: [
+                { id: 'e2e', label: 'E2E pipeline', status: 'not_tested', details: 'not yet run' },
+              ],
             },
             {
               criterion: 'F. Problem Alignment',
@@ -109,8 +119,13 @@ describe('Phase 9 UI & Accessibility Suite', () => {
     );
     expect(screen.getByText('A. Code Quality')).toBeInTheDocument();
     expect(screen.getByText('B. Security')).toBeInTheDocument();
+    expect(screen.getByText('D. Testing')).toBeInTheDocument();
     expect(screen.getByText('F. Problem Alignment')).toBeInTheDocument();
     expect(screen.getByText('Needs Attention')).toBeInTheDocument();
+    expect(screen.getByText('Not Configured')).toBeInTheDocument();
+    expect(screen.getByText('Not Tested')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Verify Live Connectivity/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Run E2E Check/i })).toBeInTheDocument();
   });
 
   it('renders ImpactGraph accessible table fallback, Security panel, and Report test status', () => {

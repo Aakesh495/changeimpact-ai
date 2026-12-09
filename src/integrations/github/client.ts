@@ -6,6 +6,7 @@ import {
   GitHubErrorResponseSchema,
   GitHubPrFilesResponseSchema,
   GitHubPrMetadataResponseSchema,
+  GitHubRateLimitEndpointResponseSchema,
 } from '@/lib/validation';
 
 /**
@@ -100,6 +101,15 @@ export class GitHubIntegrationError extends Error {
     this.retryable = retryable;
     this.rateLimit = rateLimit;
   }
+}
+
+export interface GitHubConnectivityResult {
+  ok: boolean;
+  status: 'passed' | 'failed' | 'not_configured';
+  authenticated: boolean;
+  message: string;
+  checkedAt: string;
+  rateLimit?: GitHubRateLimitInfo;
 }
 
 export interface GitHubClientOptions {
@@ -373,6 +383,72 @@ export class GitHubClient {
 
   getLastRateLimit(): GitHubRateLimitInfo | undefined {
     return this.lastRateLimit;
+  }
+
+  isTokenConfigured(): boolean {
+    return Boolean(this.resolveActiveToken());
+  }
+
+  /**
+   * Minimal strictly read-only connectivity verification via `GET /rate_limit`.
+   * GitHub documents `/rate_limit` as not counting against core API rate limits.
+   */
+  async verifyConnectivity(): Promise<GitHubConnectivityResult> {
+    const checkedAt = new Date().toISOString();
+    const activeToken = this.resolveActiveToken();
+    if (!activeToken) {
+      return {
+        ok: false,
+        status: 'not_configured',
+        authenticated: false,
+        message: 'GITHUB_TOKEN is not configured; authenticated GitHub connectivity cannot be verified.',
+        checkedAt,
+      };
+    }
+
+    try {
+      const { data, rateLimit } = await this.fetchJsonOnce('/rate_limit');
+      const parsed = GitHubRateLimitEndpointResponseSchema.safeParse(data);
+      const mergedRateLimit: GitHubRateLimitInfo = parsed.success
+        ? {
+            ...rateLimit,
+            limit: parsed.data.resources.core.limit,
+            remaining: parsed.data.resources.core.remaining,
+            used: parsed.data.resources.core.used ?? rateLimit.used,
+            resetAt: new Date(parsed.data.resources.core.reset * 1000).toISOString(),
+            authenticated: true,
+          }
+        : { ...rateLimit, authenticated: true };
+
+      this.lastRateLimit = mergedRateLimit;
+
+      return {
+        ok: true,
+        status: 'passed',
+        authenticated: true,
+        rateLimit: mergedRateLimit,
+        message: `Verified authenticated read-only GitHub API connectivity (${mergedRateLimit.remaining ?? '—'}/${mergedRateLimit.limit ?? '—'} core quota remaining).`,
+        checkedAt,
+      };
+    } catch (error) {
+      if (error instanceof GitHubIntegrationError) {
+        return {
+          ok: false,
+          status: 'failed',
+          authenticated: true,
+          rateLimit: error.rateLimit,
+          message: error.message,
+          checkedAt,
+        };
+      }
+      return {
+        ok: false,
+        status: 'failed',
+        authenticated: true,
+        message: 'Failed to verify GitHub REST API connectivity.',
+        checkedAt,
+      };
+    }
   }
 
   clearCaches(): void {

@@ -357,10 +357,26 @@ describe('Analyze & SelfCheck API Routes (Fully Offline)', () => {
     expect(secondaryJson.meta.githubRateLimit?.retryAfterSeconds).toBe(120);
   });
 
-  it('returns genuine SelfCheck status from build-time manifest', async () => {
-    const res = await getSelfCheck();
+  it('returns genuine SelfCheck status from build-time manifest, live connectivity, and E2E toggles', async () => {
+    const res = await getSelfCheck(new Request('http://localhost/api/selfcheck'));
     expect(res.status).toBe(200);
     const json = SelfCheckEnvelopeSchema.parse(await res.json());
     expect(json.data.criteria.length).toBe(6);
+
+    const liveRes = await getSelfCheck(new Request('http://localhost/api/selfcheck?verify=live'));
+    expect(liveRes.status).toBe(200);
+    const liveJson = SelfCheckEnvelopeSchema.parse(await liveRes.json());
+    const secChecks = liveJson.data.criteria.find((c) => c.criterion === 'B. Security')?.checks ?? [];
+    expect(secChecks.some((c) => c.id === 'gemini-connectivity')).toBe(true);
+    expect(secChecks.some((c) => c.id === 'github-connectivity')).toBe(true);
+    expect(secChecks.some((c) => c.id === 'rate-limit-readiness')).toBe(true);
+
+    const e2eRes = await getSelfCheck(new Request('http://localhost/api/selfcheck?verify=e2e'));
+    expect(e2eRes.status).toBe(200);
+    const e2eJson = SelfCheckEnvelopeSchema.parse(await e2eRes.json());
+    const testChecks = e2eJson.data.criteria.find((c) => c.criterion === 'D. Testing')?.checks ?? [];
+    expect(testChecks.some((c) => c.id === 'e2e-gemini-generation')).toBe(true);
+    expect(testChecks.some((c) => c.id === 'e2e-github-pr-retrieval')).toBe(true);
+    expect(testChecks.some((c) => c.id === 'e2e-pipeline-and-evidence')).toBe(true);
   });
 });

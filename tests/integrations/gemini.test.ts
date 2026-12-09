@@ -187,4 +187,36 @@ describe('GeminiClient', () => {
       code: 'GEMINI_TIMEOUT',
     });
   });
+
+  it('verifies Gemini connectivity safely via minimal models.get probe without leaking API key', async () => {
+    const unconfigured = new GeminiClient({ apiKey: '', model: '' });
+    const unconfRes = await unconfigured.verifyConnectivity();
+    expect(unconfRes.status).toBe('not_configured');
+    expect(unconfRes.ok).toBe(false);
+
+    const okClient = new GeminiClient({
+      apiKey: 'AIzaFakeKey123456',
+      model: 'gemini-test-model',
+      getModelImpl: async ({ model }) => ({ name: `models/${model}` }),
+    });
+    const okRes = await okClient.verifyConnectivity();
+    expect(okRes.status).toBe('passed');
+    expect(okRes.ok).toBe(true);
+    expect(okRes.message).toContain('gemini-test-model');
+
+    const secretKey = 'AIzaSuperSecretKeyShouldNeverLeak99';
+    const invalidClient = new GeminiClient({
+      apiKey: secretKey,
+      model: 'gemini-test-model',
+      getModelImpl: async () => {
+        const err = new Error(`API key not valid: ${secretKey}`) as Error & { status?: number };
+        err.status = 401;
+        throw err;
+      },
+    });
+    const badRes = await invalidClient.verifyConnectivity();
+    expect(badRes.status).toBe('failed');
+    expect(badRes.ok).toBe(false);
+    expect(badRes.message).not.toContain(secretKey);
+  });
 });

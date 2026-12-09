@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T07:07:00.000Z",
+  "generatedAt": "2026-12-09T08:24:00.000Z",
   "checks": {
     "tsStrict": {
       "status": "passed",
@@ -11,7 +11,7 @@
     },
     "vitest": {
       "status": "passed",
-      "details": "npm run test (vitest run) passed 44/44 tests across 12 test files (0 failed, 0 skipped)."
+      "details": "npm run test (vitest run) passed 71/71 tests across 15 test files (0 failed, 0 skipped)."
     },
     "nextBuild": {
       "status": "passed",
@@ -19,11 +19,11 @@
     },
     "staticSecretScan": {
       "status": "passed",
-      "details": "Scanned .next/static client bundle files; 0 secret-like strings or server env keys found."
+      "details": "Scanned .next/static client bundle files; 0 secret patterns, server env values, or direct Gemini/GitHub client calls found."
     },
     "liveExternalApis": {
       "status": "not_checked",
-      "details": "Unit/integration suites verified against mocked HTTP transports; live Gemini/GitHub/OSV network calls not executed without runtime keys."
+      "details": "Offline tests verified mocked Gemini/GitHub/OSV transports and probes; click 'Verify Live Connectivity' on /selfcheck once GEMINI_API_KEY, GEMINI_MODEL, and GITHUB_TOKEN are configured."
     }
   }
 }

@@ -56,12 +56,25 @@ export class GeminiIntegrationError extends Error {
 }
 
 export type GenerateContentFn = (params: GenerateContentParameters) => Promise<{ text?: string }>;
+export type GetModelFn = (params: {
+  model: string;
+  config?: { abortSignal?: AbortSignal };
+}) => Promise<{ name?: string }>;
+
+export interface GeminiConnectivityResult {
+  ok: boolean;
+  status: 'passed' | 'failed' | 'not_configured';
+  message: string;
+  checkedAt: string;
+  model?: string;
+}
 
 export interface GeminiClientOptions {
   apiKey?: string;
   model?: string;
   timeoutMs?: number;
   generateContentImpl?: GenerateContentFn;
+  getModelImpl?: GetModelFn;
 }
 
 const MAX_DIFF_CHARS = 24_000;
@@ -116,11 +129,21 @@ function extractHttpStatus(error: unknown): number | undefined {
   return undefined;
 }
 
+function sanitizeGeminiMessage(raw: string, apiKey?: string): string {
+  let clean = raw;
+  if (apiKey && apiKey.length >= 6) {
+    clean = clean.split(apiKey).join('[REDACTED_GEMINI_KEY]');
+  }
+  return clean.replace(/\bAIza[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_GEMINI_KEY]').slice(0, 240);
+}
+
 export class GeminiClient {
   private readonly apiKey?: string;
   private readonly model?: string;
+  private readonly rawModelProvided: boolean;
   private readonly timeoutMs: number;
   private readonly generateContentImpl?: GenerateContentFn;
+  private readonly getModelImpl?: GetModelFn;
 
   constructor(options: GeminiClientOptions = {}) {
     const env = getServerEnv();
@@ -129,15 +152,136 @@ export class GeminiClient {
 
     const rawModel = options.model !== undefined ? options.model : env.geminiModel ?? '';
     const trimmedModel = rawModel.trim();
+    this.rawModelProvided = trimmedModel.length > 0;
     this.model =
       trimmedModel.length > 0 && MODEL_NAME_REGEX.test(trimmedModel) ? trimmedModel : undefined;
 
     this.timeoutMs = options.timeoutMs ?? RESOURCE_LIMITS.GEMINI_TIMEOUT_MS;
     this.generateContentImpl = options.generateContentImpl;
+    this.getModelImpl = options.getModelImpl;
+  }
+
+  getConfigurationState(): {
+    configured: boolean;
+    keyConfigured: boolean;
+    modelConfigured: boolean;
+    modelValid: boolean;
+    model?: string;
+  } {
+    return {
+      configured: Boolean(this.apiKey && this.model),
+      keyConfigured: Boolean(this.apiKey),
+      modelConfigured: this.rawModelProvided,
+      modelValid: Boolean(this.model),
+      model: this.model,
+    };
   }
 
   isConfigured(): boolean {
     return Boolean(this.apiKey && this.model);
+  }
+
+  /**
+   * Minimal read-only connectivity verification via `models.get` (consumes 0 inference tokens).
+   * Validates API key authentication, network reachability, and configured model availability.
+   */
+  async verifyConnectivity(): Promise<GeminiConnectivityResult> {
+    const checkedAt = new Date().toISOString();
+    if (!this.apiKey && !this.model) {
+      return {
+        ok: false,
+        status: 'not_configured',
+        message: 'GEMINI_API_KEY and GEMINI_MODEL are not configured.',
+        checkedAt,
+      };
+    }
+    if (!this.apiKey || !this.model) {
+      return {
+        ok: false,
+        status: 'not_configured',
+        message: !this.apiKey
+          ? 'GEMINI_API_KEY is missing; cannot verify Gemini API connectivity.'
+          : 'GEMINI_MODEL is missing or invalid; cannot verify Gemini API connectivity.',
+        checkedAt,
+        model: this.model,
+      };
+    }
+
+    const probeTimeoutMs = Math.min(this.timeoutMs, 5_000);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), probeTimeoutMs);
+
+    const probeModel: GetModelFn =
+      this.getModelImpl ??
+      (async (params) => {
+        const ai = new GoogleGenAI({ apiKey: this.apiKey });
+        return ai.models.get(params);
+      });
+
+    try {
+      const modelInfo = await probeModel({
+        model: this.model,
+        config: { abortSignal: controller.signal },
+      });
+      return {
+        ok: true,
+        status: 'passed',
+        model: this.model,
+        message: `Verified live Gemini connectivity and model availability (${modelInfo.name ?? this.model}).`,
+        checkedAt,
+      };
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        return {
+          ok: false,
+          status: 'failed',
+          model: this.model,
+          message: `Gemini connectivity probe timed out after ${probeTimeoutMs}ms.`,
+          checkedAt,
+        };
+      }
+      const status = extractHttpStatus(error);
+      if (status === 401 || status === 403 || status === 400) {
+        return {
+          ok: false,
+          status: 'failed',
+          model: this.model,
+          message: `Gemini authentication or key validation failed (HTTP ${status}). Verify GEMINI_API_KEY and GEMINI_MODEL.`,
+          checkedAt,
+        };
+      }
+      if (status === 404) {
+        return {
+          ok: false,
+          status: 'failed',
+          model: this.model,
+          message: `Configured GEMINI_MODEL (${this.model}) was not found or is deprecated (HTTP 404).`,
+          checkedAt,
+        };
+      }
+      if (status === 429) {
+        return {
+          ok: false,
+          status: 'failed',
+          model: this.model,
+          message: 'Gemini API rate limit or quota exceeded (HTTP 429) during probe.',
+          checkedAt,
+        };
+      }
+      const safeDetail =
+        error instanceof Error ? sanitizeGeminiMessage(error.message, this.apiKey) : 'Network failure';
+      return {
+        ok: false,
+        status: 'failed',
+        model: this.model,
+        message: status
+          ? `Gemini connectivity probe failed with HTTP ${status}.`
+          : `Gemini connectivity probe failed: ${safeDetail}`,
+        checkedAt,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async generateImpactReasoning(req: GeminiAnalysisRequest): Promise<GeminiReasoningResult> {

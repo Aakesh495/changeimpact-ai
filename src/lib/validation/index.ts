@@ -342,6 +342,17 @@ export const GitHubContentFileResponseSchema = z.object({
   content: z.string().optional(),
 });
 
+export const GitHubRateLimitEndpointResponseSchema = z.object({
+  resources: z.object({
+    core: z.object({
+      limit: z.number().int().nonnegative(),
+      used: z.number().int().nonnegative().optional(),
+      remaining: z.number().int().nonnegative(),
+      reset: z.number().int().nonnegative(),
+    }),
+  }),
+});
+
 export const GitHubErrorResponseSchema = z.object({
   message: z.string().optional(),
   documentation_url: z.string().optional(),
@@ -436,7 +447,14 @@ export const AnalyzeDemoRequestSchema = z.object({
 // SelfCheck Manifest Schema
 // -----------------------------------------------------------------------------
 
-export const SelfCheckStatusSchema = z.enum(['passed', 'failed', 'not_checked', 'needs_attention']);
+export const SelfCheckStatusSchema = z.enum([
+  'passed',
+  'failed',
+  'not_checked',
+  'not_tested',
+  'needs_attention',
+  'not_configured',
+]);
 
 export const SelfCheckItemSchema = z.object({
   id: z.string(),
