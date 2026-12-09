@@ -118,4 +118,54 @@ describe('ParserManager & Multi-Language Adapters', () => {
     expect(parsed.find((p) => p.path === 'notes.xyz')?.capabilityTier).toBe('unsupported');
     expect(parsed.find((p) => p.path === 'notes.xyz')?.parseStatus).toBe('unsupported');
   });
+
+  it('handles multi-line typed Python defs, string/comment brackets, C/C++ includes, TS syntax errors, and AST line caps', () => {
+    const files = [
+      {
+        path: 'worker/typed_mod.py',
+        content: [
+          'def process_items(',
+          '    items: list[dict[str, str]],',
+          ') -> bool:',
+          '    # comment with paren ( intentionally unclosed',
+          '    msg = "ignore fake_call(1) and smiley :)"',
+          '    return validate_batch(items)',
+        ].join('\n'),
+      },
+      {
+        path: 'src/broken.ts',
+        content: 'export function broken( { return 1; ',
+      },
+      {
+        path: 'native/helper.cpp',
+        content: '#include <iostream>\n#include "helper.hpp"\nint main() { return 0; }',
+      },
+      {
+        path: 'src/huge.ts',
+        content: Array.from({ length: 10_005 }, (_, i) => `export const v_${i} = ${i};`).join('\n'),
+      },
+    ];
+
+    const { perFile } = summarizeProjectLanguages(files);
+    const parsed = new ParserManager().parseProjectFiles(files, perFile);
+
+    const py = parsed.find((p) => p.path === 'worker/typed_mod.py')!;
+    expect(py.capabilityTier).toBe('partial_structural');
+    expect(py.symbols[0]?.name).toBe('process_items');
+    expect(py.symbols[0]?.endLine).toBe(6);
+    expect(py.calls.map((c) => c.calleeName)).toContain('validate_batch');
+    expect(py.calls.map((c) => c.calleeName)).not.toContain('fake_call');
+
+    const tsBroken = parsed.find((p) => p.path === 'src/broken.ts')!;
+    expect(tsBroken.capabilityTier).toBe('partial_structural');
+    expect(tsBroken.parseStatus).toBe('partial');
+
+    const cpp = parsed.find((p) => p.path === 'native/helper.cpp')!;
+    expect(cpp.capabilityTier).toBe('lexical');
+    expect(cpp.imports.map((i) => i.source)).toEqual(['iostream', 'helper.hpp']);
+
+    const huge = parsed.find((p) => p.path === 'src/huge.ts')!;
+    expect(huge.capabilityTier).toBe('lexical');
+    expect(huge.limitations[0]).toContain('MAX_AST_LINES_PER_FILE');
+  });
 });

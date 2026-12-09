@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type KeyboardEvent } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { Loader2, Sparkles } from 'lucide-react';
 import { DiffViewerPanel } from '@/components/code-editor/diff-viewer';
@@ -11,11 +11,14 @@ import { SecurityAndDependenciesPanel } from '@/components/security/security-pan
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardTitle } from '@/components/ui/card';
+import { ErrorAlert } from '@/components/ui/error-alert';
+import { TabList, type TabOption } from '@/components/ui/tabs';
+import { fetchApiEnvelope } from '@/lib/utils/client-api';
 import type { EngineeringImpactReport } from '@/types/analysis';
 
 type WorkspaceTab = 'report' | 'diff' | 'impact' | 'security';
 
-const TABS: Array<{ id: WorkspaceTab; label: string }> = [
+const TABS: ReadonlyArray<TabOption<WorkspaceTab>> = [
   { id: 'report', label: 'Engineering Report & AI' },
   { id: 'diff', label: 'Files & Diff Viewer' },
   { id: 'impact', label: 'Impact Graph' },
@@ -26,31 +29,30 @@ export default function AnalyzePage() {
   const { currentReport, setActiveReport } = useAnalysisSession();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('report');
   const [loadingDemo, setLoadingDemo] = useState(false);
+  const [demoError, setDemoError] = useState<string | null>(null);
 
   async function runQuickDemo() {
+    setDemoError(null);
     setLoadingDemo(true);
     try {
-      const res = await fetch('/api/analyze/demo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenarioId: 'polyglot-auth-billing-change' }),
-      });
-      const json = (await res.json()) as { ok: boolean; data?: EngineeringImpactReport };
-      if (res.ok && json.ok && json.data) {
-        setActiveReport(json.data);
+      const result = await fetchApiEnvelope<EngineeringImpactReport>(
+        '/api/analyze/demo',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scenarioId: 'polyglot-auth-billing-change' }),
+        },
+        'Controlled demo analysis failed.',
+      );
+      if (!result.ok || !result.data) {
+        setDemoError(result.errorMessage ?? 'Controlled demo analysis failed.');
+        return;
       }
+      setActiveReport(result.data);
+    } catch {
+      setDemoError('Network error while running controlled demo.');
     } finally {
       setLoadingDemo(false);
-    }
-  }
-
-  function handleTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
-    if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      setActiveTab(TABS[(idx + 1) % TABS.length]!.id);
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      setActiveTab(TABS[(idx - 1 + TABS.length) % TABS.length]!.id);
     }
   }
 
@@ -66,34 +68,38 @@ export default function AnalyzePage() {
           </p>
         </header>
 
-        <Card className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <CardTitle>Start an Analysis</CardTitle>
-            <CardDescription>
-              All reports remain strictly in ephemeral memory and are never saved to localStorage.
-            </CardDescription>
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <CardTitle>Start an Analysis</CardTitle>
+              <CardDescription>
+                All reports remain strictly in ephemeral memory and are never saved to localStorage.
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Button onClick={runQuickDemo} disabled={loadingDemo}>
+                {loadingDemo ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Running Demo...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    Run Controlled Demo
+                  </>
+                )}
+              </Button>
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-100 hover:border-cyan-400/60"
+              >
+                Open Dashboard
+              </Link>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-3">
-            <Button onClick={runQuickDemo} disabled={loadingDemo}>
-              {loadingDemo ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  Running Demo...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
-                  Run Controlled Demo
-                </>
-              )}
-            </Button>
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-100 hover:border-cyan-400/60"
-            >
-              Open Dashboard
-            </Link>
-          </div>
+
+          {demoError && <ErrorAlert id="analyze-demo-error" message={demoError} />}
         </Card>
       </div>
     );
@@ -117,6 +123,19 @@ export default function AnalyzePage() {
               Risk {currentReport.executiveSummary.riskScore}/100 (
               {currentReport.executiveSummary.overallRiskLevel.toUpperCase()})
             </Badge>
+            {currentReport.meta?.githubRateLimit && (
+              <Badge tone="neutral">
+                GitHub Quota:{' '}
+                {currentReport.meta.githubRateLimit.remaining ?? '—'}
+                {currentReport.meta.githubRateLimit.limit !== undefined
+                  ? `/${currentReport.meta.githubRateLimit.limit}`
+                  : ''}
+                {currentReport.meta.githubRateLimit.resetAt
+                  ? ` · Resets ${new Date(currentReport.meta.githubRateLimit.resetAt).toLocaleTimeString()}`
+                  : ''}
+                {currentReport.meta.githubRateLimit.cached ? ' · Cached' : ''}
+              </Badge>
+            )}
           </div>
           <Link
             href="/dashboard"
@@ -138,34 +157,19 @@ export default function AnalyzePage() {
       </header>
 
       {/* Workspace Tabs */}
-      <div
-        role="tablist"
-        aria-label="Analysis workspace views"
-        className="flex flex-wrap gap-2 border-b border-slate-800 pb-3"
-      >
-        {TABS.map((tab, idx) => {
-          const selected = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              role="tab"
-              type="button"
-              aria-selected={selected}
-              onClick={() => setActiveTab(tab.id)}
-              onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={
-                selected
-                  ? 'rounded-lg border border-cyan-400/50 bg-cyan-950/60 px-4 py-2 text-sm font-semibold text-cyan-200'
-                  : 'rounded-lg border border-slate-800 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100'
-              }
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+      <TabList
+        idPrefix="analyze-workspace"
+        ariaLabel="Analysis workspace views"
+        tabs={TABS}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+      />
 
-      <div role="tabpanel">
+      <div
+        id={`analyze-workspace-panel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`analyze-workspace-tab-${activeTab}`}
+      >
         {activeTab === 'report' && <EngineeringReportPanel report={currentReport} />}
         {activeTab === 'diff' && <DiffViewerPanel files={currentReport.diff.files} />}
         {activeTab === 'impact' && (
@@ -173,12 +177,22 @@ export default function AnalyzePage() {
             nodes={currentReport.impact.nodes}
             edges={currentReport.impact.edges}
             affectedModulesCount={currentReport.impact.affectedModulesCount}
+            diffFiles={currentReport.diff.files}
+            securityFindings={currentReport.security.findings}
+            vulnerabilities={currentReport.dependencies.vulnerabilities}
+            aiReasoning={currentReport.aiReasoning}
+            languagesDetected={currentReport.languages.detected}
+            dependenciesStatus={currentReport.dependencies.status}
+            manifestsScanned={currentReport.dependencies.manifestsScanned}
           />
         )}
         {activeTab === 'security' && (
           <SecurityAndDependenciesPanel
             secretsRedactedCount={currentReport.security.secretsRedactedCount}
             findings={currentReport.security.findings}
+            dependencyStatus={currentReport.dependencies.status}
+            dependencyVersionBasis={currentReport.dependencies.versionBasis}
+            dependencyWarning={currentReport.dependencies.warning}
             manifestsScanned={currentReport.dependencies.manifestsScanned}
             vulnerabilities={currentReport.dependencies.vulnerabilities}
           />

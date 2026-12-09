@@ -13,20 +13,38 @@ interface Bucket {
 export class InMemoryRateLimiter {
   private readonly maxRequests: number;
   private readonly windowMs: number;
+  private readonly maxBuckets: number;
   private readonly buckets = new Map<string, Bucket>();
 
-  constructor(maxRequests = 20, windowMs = 60_000) {
+  constructor(maxRequests = 20, windowMs = 60_000, maxBuckets = 2_000) {
     this.maxRequests = maxRequests;
     this.windowMs = windowMs;
+    this.maxBuckets = Math.max(10, maxBuckets);
   }
 
-  check(clientKey: string): { remaining: number; resetAt: number } {
-    const now = Date.now();
+  private pruneIfNeeded(now: number): void {
+    if (this.buckets.size < this.maxBuckets) return;
+
+    for (const [key, bucket] of this.buckets.entries()) {
+      if (bucket.resetAt <= now) {
+        this.buckets.delete(key);
+      }
+    }
+
+    while (this.buckets.size >= this.maxBuckets) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.buckets.delete(oldestKey);
+    }
+  }
+
+  check(clientKey: string, now = Date.now()): { remaining: number; resetAt: number } {
     const existing = this.buckets.get(clientKey);
     if (!existing || existing.resetAt <= now) {
+      this.pruneIfNeeded(now);
       const next: Bucket = { count: 1, resetAt: now + this.windowMs };
       this.buckets.set(clientKey, next);
-      return { remaining: this.maxRequests - 1, resetAt: next.resetAt };
+      return { remaining: Math.max(0, this.maxRequests - 1), resetAt: next.resetAt };
     }
 
     if (existing.count >= this.maxRequests) {
@@ -39,7 +57,7 @@ export class InMemoryRateLimiter {
     }
 
     existing.count += 1;
-    return { remaining: this.maxRequests - existing.count, resetAt: existing.resetAt };
+    return { remaining: Math.max(0, this.maxRequests - existing.count), resetAt: existing.resetAt };
   }
 }
 

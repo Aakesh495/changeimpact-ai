@@ -13,11 +13,17 @@ function severityTone(severity: string): 'danger' | 'warning' | 'info' | 'neutra
 export function SecurityAndDependenciesPanel({
   secretsRedactedCount,
   findings,
+  dependencyStatus,
+  dependencyVersionBasis,
+  dependencyWarning,
   manifestsScanned,
   vulnerabilities,
 }: {
   secretsRedactedCount: number;
   findings: SecurityFinding[];
+  dependencyStatus?: string;
+  dependencyVersionBasis?: string;
+  dependencyWarning?: string;
   manifestsScanned: string[];
   vulnerabilities: DependencyVulnerability[];
 }) {
@@ -81,29 +87,44 @@ export function SecurityAndDependenciesPanel({
             <CardTitle className="flex items-center gap-2">
               <PackageCheck className="h-4 w-4 text-sky-300" aria-hidden="true" />
               OSV.dev Dependency Vulnerabilities ({vulnerabilities.length})
+              {dependencyStatus && (
+                <Badge tone={dependencyStatus === 'complete' ? 'success' : 'warning'}>
+                  {dependencyStatus}
+                </Badge>
+              )}
             </CardTitle>
             <CardDescription>
               Manifests scanned:{' '}
               {manifestsScanned.length > 0 ? manifestsScanned.join(', ') : 'None found in snapshot'}
+              {dependencyVersionBasis ? ` · ${dependencyVersionBasis}` : ''}
             </CardDescription>
           </div>
         </div>
 
+        {dependencyWarning && (
+          <p className="rounded border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+            {dependencyWarning}
+          </p>
+        )}
+
         {vulnerabilities.length === 0 ? (
           <p className="text-sm text-slate-300">
-            No known OSV.dev vulnerabilities matched the scanned dependency pins (or OSV lookup was offline).
+            {dependencyStatus && dependencyStatus !== 'complete'
+              ? 'Dependency vulnerability check could not be completed (OSV.dev unavailable or partial).'
+              : 'No known OSV.dev vulnerabilities matched the scanned dependency pins.'}
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
+              <caption className="sr-only">OSV.dev dependency vulnerabilities table</caption>
               <thead>
                 <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="py-2 pr-4 font-semibold">Package</th>
-                  <th className="py-2 pr-4 font-semibold">Ecosystem</th>
-                  <th className="py-2 pr-4 font-semibold">Version</th>
-                  <th className="py-2 pr-4 font-semibold">OSV ID</th>
-                  <th className="py-2 pr-4 font-semibold">Severity</th>
-                  <th className="py-2 font-semibold">Fixed In</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Package</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Ecosystem</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Version</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">OSV ID</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Severity</th>
+                  <th scope="col" className="py-2 font-semibold">Fixed In</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">

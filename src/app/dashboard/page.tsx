@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type KeyboardEvent } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Activity, Shield, Trash2 } from 'lucide-react';
 import { GitHubPrLauncher } from '@/components/github/github-pr-launcher';
@@ -8,16 +8,18 @@ import { useAnalysisSession } from '@/components/providers/analysis-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardTitle } from '@/components/ui/card';
+import { TabList, type TabOption } from '@/components/ui/tabs';
 import {
   DemoScenarioLauncher,
   DualSnippetLauncher,
   UploadLauncher,
 } from '@/components/upload/upload-launcher';
+import { RESOURCE_LIMITS } from '@/lib/limits';
 import type { EngineeringImpactReport } from '@/types/analysis';
 
 type ModeTab = 'upload' | 'github' | 'demo' | 'snippet';
 
-const TABS: Array<{ id: ModeTab; label: string }> = [
+const TABS: ReadonlyArray<TabOption<ModeTab>> = [
   { id: 'upload', label: 'Upload Files / Zip' },
   { id: 'github', label: 'GitHub Pull Request' },
   { id: 'demo', label: 'Controlled Demo' },
@@ -33,16 +35,6 @@ export default function DashboardPage() {
   function handleReportReady(report: EngineeringImpactReport) {
     setActiveReport(report);
     router.push('/analyze');
-  }
-
-  function handleTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
-    if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      setActiveTab(TABS[(idx + 1) % TABS.length]!.id);
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      setActiveTab(TABS[(idx - 1 + TABS.length) % TABS.length]!.id);
-    }
   }
 
   return (
@@ -71,8 +63,10 @@ export default function DashboardPage() {
         </Card>
         <Card>
           <p className="text-xs font-medium text-slate-400">GitHub PR File Cap</p>
-          <p className="mt-1 text-2xl font-bold text-sky-300">15 Files</p>
-          <p className="mt-1 text-xs text-slate-300">Read-only · SSRF protected</p>
+          <p className="mt-1 text-2xl font-bold text-sky-300">
+            {RESOURCE_LIMITS.GITHUB_MAX_FILES} Files
+          </p>
+          <p className="mt-1 text-xs text-slate-300">Paginated · Patch fallback</p>
         </Card>
         <Card>
           <p className="text-xs font-medium text-slate-400">Execution Policy</p>
@@ -86,34 +80,19 @@ export default function DashboardPage() {
 
       {/* Mode Switcher */}
       <div className="space-y-4">
-        <div
-          role="tablist"
-          aria-label="Analysis input method"
-          className="flex flex-wrap gap-2 border-b border-slate-800 pb-3"
-        >
-          {TABS.map((tab, idx) => {
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                role="tab"
-                type="button"
-                aria-selected={selected}
-                onClick={() => setActiveTab(tab.id)}
-                onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className={
-                  selected
-                    ? 'rounded-lg border border-cyan-400/50 bg-cyan-950/60 px-4 py-2 text-sm font-semibold text-cyan-200'
-                    : 'rounded-lg border border-slate-800 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100'
-                }
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+        <TabList
+          idPrefix="dashboard-mode"
+          ariaLabel="Analysis input method"
+          tabs={TABS}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+        />
 
-        <div role="tabpanel">
+        <div
+          id={`dashboard-mode-panel-${activeTab}`}
+          role="tabpanel"
+          aria-labelledby={`dashboard-mode-tab-${activeTab}`}
+        >
           {activeTab === 'upload' && <UploadLauncher onReportReady={handleReportReady} />}
           {activeTab === 'github' && <GitHubPrLauncher onReportReady={handleReportReady} />}
           {activeTab === 'demo' && <DemoScenarioLauncher onReportReady={handleReportReady} />}

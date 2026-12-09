@@ -1,10 +1,21 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { CheckCircle2, AlertTriangle, XCircle, HelpCircle, RefreshCw } from 'lucide-react';
+import {
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  HelpCircle,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+  FlaskConical,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardTitle } from '@/components/ui/card';
+import { ErrorAlert } from '@/components/ui/error-alert';
+import { fetchApiEnvelope } from '@/lib/utils/client-api';
 import type { SelfCheckResponseData, SelfCheckStatus } from '@/types/analysis';
 
 function statusBadge(status: SelfCheckStatus) {
@@ -30,6 +41,20 @@ function statusBadge(status: SelfCheckStatus) {
           Needs Attention
         </Badge>
       );
+    case 'not_configured':
+      return (
+        <Badge tone="neutral">
+          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+          Not Configured
+        </Badge>
+      );
+    case 'not_tested':
+      return (
+        <Badge tone="info">
+          <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
+          Not Tested
+        </Badge>
+      );
     default:
       return (
         <Badge tone="neutral">
@@ -40,53 +65,103 @@ function statusBadge(status: SelfCheckStatus) {
   }
 }
 
+type VerifyMode = 'status' | 'live' | 'e2e';
+
 export function SelfCheckDashboard({
   initialData,
 }: {
   initialData: SelfCheckResponseData;
 }) {
   const [data, setData] = useState<SelfCheckResponseData>(initialData);
-  const [loading, setLoading] = useState(false);
+  const [activeMode, setActiveMode] = useState<VerifyMode | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadStatus = useCallback(async () => {
-    setLoading(true);
+  const loadStatus = useCallback(async (mode: VerifyMode = 'status') => {
+    setActiveMode(mode);
     setError(null);
     try {
-      const res = await fetch('/api/selfcheck');
-      const json = (await res.json()) as { ok: boolean; data?: SelfCheckResponseData };
-      if (!res.ok || !json.ok || !json.data) {
-        setError('Could not load SelfCheck verification data.');
+      const endpoint =
+        mode === 'live'
+          ? '/api/selfcheck?verify=live'
+          : mode === 'e2e'
+            ? '/api/selfcheck?verify=e2e'
+            : '/api/selfcheck';
+      const result = await fetchApiEnvelope<SelfCheckResponseData>(
+        endpoint,
+        undefined,
+        'Could not load SelfCheck verification data.',
+      );
+      if (!result.ok || !result.data) {
+        setError(result.errorMessage ?? 'Could not load SelfCheck verification data.');
         return;
       }
-      setData(json.data);
+      setData(result.data);
     } catch {
       setError('Failed to fetch /api/selfcheck.');
     } finally {
-      setLoading(false);
+      setActiveMode(null);
     }
   }, []);
+
+  const busy = activeMode !== null;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Badge tone={data.overallReadiness === 'ready' ? 'success' : 'warning'}>
+          <Badge
+            tone={
+              data.overallReadiness === 'ready'
+                ? 'success'
+                : data.overallReadiness === 'incomplete'
+                  ? 'danger'
+                  : 'warning'
+            }
+          >
             Readiness: {data.overallReadiness}
           </Badge>
         </div>
-        <Button size="sm" variant="secondary" onClick={loadStatus} disabled={loading}>
-          <RefreshCw
-            className={loading ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'}
-            aria-hidden="true"
-          />
-          Refresh Status
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => void loadStatus('live')}
+            disabled={busy}
+          >
+            <ShieldCheck
+              className={activeMode === 'live' ? 'h-3.5 w-3.5 animate-pulse' : 'h-3.5 w-3.5'}
+              aria-hidden="true"
+            />
+            {activeMode === 'live' ? 'Verifying Connectivity...' : 'Verify Live Connectivity'}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void loadStatus('e2e')}
+            disabled={busy}
+          >
+            <FlaskConical
+              className={activeMode === 'e2e' ? 'h-3.5 w-3.5 animate-pulse' : 'h-3.5 w-3.5'}
+              aria-hidden="true"
+            />
+            {activeMode === 'e2e' ? 'Running E2E Check...' : 'Run E2E Check'}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void loadStatus('status')}
+            disabled={busy}
+          >
+            <RefreshCw
+              className={activeMode === 'status' ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'}
+              aria-hidden="true"
+            />
+            Refresh Status
+          </Button>
+        </div>
       </div>
 
-      {error && (
-        <Card className="border-rose-500/40 bg-rose-950/40 text-sm text-rose-200">{error}</Card>
-      )}
+      {error && <ErrorAlert message={error} />}
 
       <div className="grid gap-4 md:grid-cols-2">
         {data.criteria.map((group) => (
@@ -103,6 +178,11 @@ export function SelfCheckDashboard({
                     {statusBadge(chk.status)}
                   </div>
                   <CardDescription className="text-xs">{chk.details}</CardDescription>
+                  {chk.lastCheckedAt && (
+                    <p className="font-mono text-[10px] text-slate-400">
+                      Checked: {chk.lastCheckedAt}
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>

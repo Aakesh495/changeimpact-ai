@@ -89,7 +89,8 @@ export interface LanguageCapabilities {
 | :--- | :--- | :--- |
 | **Unknown Text Extension** (e.g., `.xyz`, extensionless unrecognized text) | **Unsupported** | Line diff + secret scanning/redaction only; `syntaxParsing: "none"`, `changeImpactAnalysis: "diff_only"`; explicit limitation emitted in report. |
 | **Binary / Oversized Files** | **Unsupported (Skipped)** | Safely skipped with size/binary reason recorded in report limitations; never parsed or sent to Gemini. |
-| **Package Manifests** (`package.json`, `package-lock.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`) | **Manifest Intelligence** | Parsed cleanly for package ecosystem + version extraction and queried against **OSV.dev**. |
+| **Documentation / Styles / Config / Markup** (`.md`, `.css`, `.json`, `.yaml`, `.html`, `.sh`, etc.) | **Lexical** | Cleanly separated from programming ASTs so embedded code blocks never trigger false TypeScript/JS syntax errors; receives line diff + secret scanning. |
+| **Package Manifests & Lockfiles** (`package.json`, `package-lock.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`) | **Manifest Intelligence** | Parsed for package ecosystem + resolved pins (`package-lock.json`) / lower-bound constraints and queried against **OSV.dev**. |
 
 ---
 

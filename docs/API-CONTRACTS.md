@@ -13,7 +13,26 @@ All API routes live under `src/app/api/`, validate inputs and outputs with **one
   "data": { ... },
   "meta": {
     "requestId": "req_01J...",
-    "durationMs": 420
+    "durationMs": 420,
+    "stageDurationsMs": {
+      "languageDetectionMs": 1.2,
+      "parsingMs": 18.4,
+      "codeIntelligenceMs": 2.1,
+      "diffAnalysisMs": 1.5,
+      "impactAnalysisMs": 0.9,
+      "securityAnalysisMs": 1.1,
+      "dependencyAnalysisMs": 290.0,
+      "geminiReasoningMs": 0.1,
+      "evidenceValidationMs": 0.4,
+      "reportGenerationMs": 0.6
+    },
+    "githubRateLimit": {
+      "limit": 5000,
+      "remaining": 4968,
+      "resetAt": "2026-12-09T06:24:00.000Z",
+      "authenticated": true,
+      "cached": false
+    }
   }
 }
 ```
@@ -33,7 +52,7 @@ All API routes live under `src/app/api/`, validate inputs and outputs with **one
 }
 ```
 
-Standard error codes: `VALIDATION_ERROR`, `FILE_LIMIT_EXCEEDED`, `ARCHIVE_UNSAFE`, `INVALID_GITHUB_URL`, `SSRF_BLOCKED`, `GITHUB_RATE_LIMITED`, `GITHUB_NOT_FOUND`, `RATE_LIMITED`, `ANALYSIS_TIMEOUT`, `INTERNAL_ERROR`.
+Standard error codes: `VALIDATION_ERROR`, `FILE_LIMIT_EXCEEDED`, `ARCHIVE_UNSAFE`, `INVALID_GITHUB_URL`, `SSRF_BLOCKED`, `GITHUB_AUTH_ERROR`, `GITHUB_FORBIDDEN`, `GITHUB_RATE_LIMITED`, `GITHUB_SECONDARY_RATE_LIMITED`, `GITHUB_NOT_FOUND`, `RATE_LIMITED`, `ANALYSIS_TIMEOUT`, `INTERNAL_ERROR`.
 
 ---
 
@@ -148,6 +167,7 @@ Analyzes uploaded old & new code versions (including optional dual-snippet compa
       "headline": "...",
       "overallRiskLevel": "high",
       "riskScore": 74,
+      "scoreCaveats": [],
       "summaryText": "...",
       "aiStatus": "completed"
     },
@@ -224,6 +244,8 @@ Analyzes uploaded old & new code versions (including optional dual-snippet compa
       ]
     },
     "dependencies": {
+      "status": "complete",
+      "versionBasis": "Declared manifest version ranges (lower-bound extraction from package.json, requirements.txt, go.mod, Cargo.toml), not resolved lockfile pins.",
       "manifestsScanned": ["package.json"],
       "vulnerabilities": [
         {
@@ -231,6 +253,7 @@ Analyzes uploaded old & new code versions (including optional dual-snippet compa
           "ecosystem": "npm",
           "version": "4.17.20",
           "osvId": "GHSA-35jh-r3h4-6jhm",
+          "aliases": ["CVE-2021-23337"],
           "severity": "high",
           "summary": "Command Injection in lodash",
           "fixedVersions": ["4.17.21"],
@@ -259,7 +282,10 @@ Analyzes uploaded old & new code versions (including optional dual-snippet compa
     },
     "confidenceAndLimitations": {
       "overallConfidence": "high",
-      "notes": [],
+      "informationalNotes": [
+        "Checked 1 manifest/lockfile(s) (package.json) against OSV.dev."
+      ],
+      "limitations": [],
       "unverifiedFindingsRejected": 0
     },
     "recommendedActions": []
@@ -284,8 +310,8 @@ Analyzes a public GitHub Pull Request using the exact same core pipeline.
 ### Validation Rules & Call Budget
 - Strict URL validation: `https:` only, exact host `github.com`, no credentials, path `/<owner>/<repo>/pull/<number>`, explicitly **rejects `.` and `..` segments** in owner/repo, and applies `encodeURIComponent` to all owner/repo/ref/file path segments.
 - PR file paths returned by GitHub (`filename`, `previous_filename`) undergo the same traversal validation (reject `.`, `..`, `\0`, leading `/`) and segment-wise `encodeURIComponent` encoding before `/contents/` requests.
-- Bounded to `maxFiles <= 15` changed files (max `512 KB` per file).
-- **API Call Budget (`2 + 2N` vs. `60 req/hr` unauthenticated):** 1 PR metadata call + 1 PR files call + up to 2 `/contents` calls per file (`N = 15` → up to `32` requests per PR). **`GITHUB_TOKEN` is required for reliable live demos** to avoid exhausting the `60 req/hr` unauthenticated IP quota.
+- Bounded up to `200` changed PR files (`GITHUB_MAX_PR_PAGES = 3`, `per_page=100`, max `512 KB` per file).
+- **Bounded Content Fetching & Patch Fallback:** Prioritizes manifests and source code files for full `/contents` retrieval (`40` files authenticated / `15` unauthenticated, concurrency `4`, `12s` budget); remaining PR files use GitHub's unified diff `patch` reconstruction so zero changed files are silently omitted. When authenticated on small PRs, up to `8` unchanged repository source files are fetched via `git/trees` to resolve downstream callers. **`GITHUB_TOKEN` is required for reliable live demos** vs. the `60 req/hr` unauthenticated IP quota.
 
 ### Response
 Same `EngineeringImpactReport` schema as `POST /api/analyze/upload` with `sourceType: "github_pr"` and additional `prMetadata` (`owner`, `repo`, `pullNumber`, `title`, `baseSha`, `headSha`).

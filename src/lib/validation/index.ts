@@ -10,7 +10,10 @@ export const ApiErrorCodeSchema = z.enum([
   'ARCHIVE_UNSAFE',
   'INVALID_GITHUB_URL',
   'SSRF_BLOCKED',
+  'GITHUB_AUTH_ERROR',
+  'GITHUB_FORBIDDEN',
   'GITHUB_RATE_LIMITED',
+  'GITHUB_SECONDARY_RATE_LIMITED',
   'GITHUB_NOT_FOUND',
   'RATE_LIMITED',
   'ANALYSIS_TIMEOUT',
@@ -23,9 +26,35 @@ export const ApiErrorBodySchema = z.object({
   retryable: z.boolean(),
 });
 
+export const StageDurationsSchema = z.object({
+  languageDetectionMs: z.number().nonnegative(),
+  parsingMs: z.number().nonnegative(),
+  codeIntelligenceMs: z.number().nonnegative(),
+  diffAnalysisMs: z.number().nonnegative(),
+  impactAnalysisMs: z.number().nonnegative(),
+  securityAnalysisMs: z.number().nonnegative(),
+  dependencyAnalysisMs: z.number().nonnegative(),
+  geminiReasoningMs: z.number().nonnegative(),
+  evidenceValidationMs: z.number().nonnegative(),
+  reportGenerationMs: z.number().nonnegative(),
+});
+
+export const GitHubRateLimitSchema = z.object({
+  limit: z.number().int().nonnegative().optional(),
+  remaining: z.number().int().nonnegative().optional(),
+  used: z.number().int().nonnegative().optional(),
+  resetAt: z.string().optional(),
+  retryAfterSeconds: z.number().int().nonnegative().optional(),
+  resource: z.string().optional(),
+  authenticated: z.boolean(),
+  cached: z.boolean().optional(),
+});
+
 export const ApiMetaSchema = z.object({
   requestId: z.string(),
   durationMs: z.number().nonnegative().optional(),
+  stageDurationsMs: StageDurationsSchema.optional(),
+  githubRateLimit: GitHubRateLimitSchema.optional(),
 });
 
 export const ApiErrorEnvelopeSchema = z.object({
@@ -59,6 +88,7 @@ export const HealthResponseDataSchema = z.object({
   version: z.string(),
   timestamp: z.string(),
   capabilities: HealthCapabilitiesSchema,
+  githubRateLimit: GitHubRateLimitSchema.optional(),
 });
 
 // -----------------------------------------------------------------------------
@@ -165,11 +195,14 @@ export const SecurityFindingSchema = z.object({
   verificationStatus: z.enum(['verified', 'unverified', 'rejected']),
 });
 
+export const DependencyStatusSchema = z.enum(['complete', 'partial', 'unavailable']);
+
 export const DependencyVulnerabilitySchema = z.object({
   packageName: z.string(),
   ecosystem: z.string(),
   version: z.string(),
   osvId: z.string(),
+  aliases: z.array(z.string()),
   severity: z.enum(['critical', 'high', 'medium', 'low', 'unknown']),
   summary: z.string().optional(),
   fixedVersions: z.array(z.string()),
@@ -213,6 +246,7 @@ export const EngineeringImpactReportSchema = z.object({
     headline: z.string(),
     overallRiskLevel: z.enum(['critical', 'high', 'medium', 'low']),
     riskScore: z.number().min(0).max(100),
+    scoreCaveats: z.array(z.string()),
     summaryText: z.string(),
     aiStatus: z.enum(['completed', 'unavailable', 'failed']),
   }),
@@ -240,8 +274,11 @@ export const EngineeringImpactReportSchema = z.object({
     findings: z.array(SecurityFindingSchema),
   }),
   dependencies: z.object({
+    status: DependencyStatusSchema,
+    versionBasis: z.string(),
     manifestsScanned: z.array(z.string()),
     vulnerabilities: z.array(DependencyVulnerabilitySchema),
+    warning: z.string().optional(),
   }),
   aiReasoning: z.object({
     status: z.enum(['completed', 'unavailable', 'failed']),
@@ -259,10 +296,18 @@ export const EngineeringImpactReportSchema = z.object({
   }),
   confidenceAndLimitations: z.object({
     overallConfidence: z.enum(['high', 'medium', 'low']),
-    notes: z.array(z.string()),
+    informationalNotes: z.array(z.string()),
+    limitations: z.array(z.string()),
     unverifiedFindingsRejected: z.number().int().nonnegative(),
   }),
   recommendedActions: z.array(z.string()),
+  meta: z
+    .object({
+      totalMs: z.number().nonnegative(),
+      stageDurationsMs: StageDurationsSchema,
+      githubRateLimit: GitHubRateLimitSchema.optional(),
+    })
+    .optional(),
 });
 
 // -----------------------------------------------------------------------------
@@ -297,6 +342,22 @@ export const GitHubContentFileResponseSchema = z.object({
   content: z.string().optional(),
 });
 
+export const GitHubRateLimitEndpointResponseSchema = z.object({
+  resources: z.object({
+    core: z.object({
+      limit: z.number().int().nonnegative(),
+      used: z.number().int().nonnegative().optional(),
+      remaining: z.number().int().nonnegative(),
+      reset: z.number().int().nonnegative(),
+    }),
+  }),
+});
+
+export const GitHubErrorResponseSchema = z.object({
+  message: z.string().optional(),
+  documentation_url: z.string().optional(),
+});
+
 export const OsvQueryBatchResponseSchema = z.object({
   results: z.array(
     z.object({
@@ -315,6 +376,7 @@ export const OsvQueryBatchResponseSchema = z.object({
 export const OsvVulnerabilityDetailResponseSchema = z.object({
   id: z.string().trim().min(1),
   modified: z.string().optional(),
+  aliases: z.array(z.string()).optional(),
   summary: z.string().optional(),
   details: z.string().optional(),
   database_specific: z
@@ -326,9 +388,17 @@ export const OsvVulnerabilityDetailResponseSchema = z.object({
   affected: z
     .array(
       z.object({
+        package: z
+          .object({
+            ecosystem: z.string().optional(),
+            name: z.string().optional(),
+          })
+          .passthrough()
+          .optional(),
         ranges: z
           .array(
             z.object({
+              type: z.string().optional(),
               events: z
                 .array(
                   z.object({
@@ -377,7 +447,14 @@ export const AnalyzeDemoRequestSchema = z.object({
 // SelfCheck Manifest Schema
 // -----------------------------------------------------------------------------
 
-export const SelfCheckStatusSchema = z.enum(['passed', 'failed', 'not_checked', 'needs_attention']);
+export const SelfCheckStatusSchema = z.enum([
+  'passed',
+  'failed',
+  'not_checked',
+  'not_tested',
+  'needs_attention',
+  'not_configured',
+]);
 
 export const SelfCheckItemSchema = z.object({
   id: z.string(),
@@ -422,13 +499,21 @@ export function createRequestId(): string {
   return `req_${crypto.randomUUID()}`;
 }
 
-export function okEnvelope<T>(data: T, requestId: string, durationMs?: number) {
+export function okEnvelope<T>(
+  data: T,
+  requestId: string,
+  durationMs?: number,
+  stageDurationsMs?: z.infer<typeof StageDurationsSchema>,
+  githubRateLimit?: z.infer<typeof GitHubRateLimitSchema>,
+) {
   return {
     ok: true as const,
     data,
     meta: {
       requestId,
       ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(stageDurationsMs !== undefined ? { stageDurationsMs } : {}),
+      ...(githubRateLimit !== undefined ? { githubRateLimit } : {}),
     },
   };
 }
@@ -436,7 +521,13 @@ export function okEnvelope<T>(data: T, requestId: string, durationMs?: number) {
 export function toSafeErrorPayload(
   error: unknown,
   requestId: string,
+  githubRateLimit?: z.infer<typeof GitHubRateLimitSchema>,
 ): { status: number; body: z.infer<typeof ApiErrorEnvelopeSchema> } {
+  const meta = {
+    requestId,
+    ...(githubRateLimit !== undefined ? { githubRateLimit } : {}),
+  };
+
   if (error instanceof AppError) {
     return {
       status: error.httpStatus,
@@ -447,7 +538,7 @@ export function toSafeErrorPayload(
           message: error.message,
           retryable: error.retryable,
         },
-        meta: { requestId },
+        meta,
       },
     };
   }
@@ -462,7 +553,7 @@ export function toSafeErrorPayload(
           message: error.issues[0]?.message ?? 'Request validation failed.',
           retryable: false,
         },
-        meta: { requestId },
+        meta,
       },
     };
   }
@@ -476,7 +567,7 @@ export function toSafeErrorPayload(
         message: 'An unexpected internal error occurred.',
         retryable: false,
       },
-      meta: { requestId },
+      meta,
     },
   };
 }

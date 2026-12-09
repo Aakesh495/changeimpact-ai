@@ -86,4 +86,46 @@ describe('Language Detection Engine & Capability Registry', () => {
     expect(downgradeCapabilityTier('deep_ast', 'partial_structural')).toBe('partial_structural');
     expect(downgradeCapabilityTier('lexical', 'deep_ast')).toBe('lexical');
   });
+
+  it('detects extensionless files by syntax/shebang, TS-in-.js mismatch, manifests, and empty inputs', () => {
+    expect(detectLanguage('bin/run_node', '#!/usr/bin/env node\nconsole.log(1);').languageId).toBe('javascript');
+    expect(detectLanguage('bin/run_ruby', '#!/usr/bin/env ruby\nputs "hi"').languageId).toBe('ruby');
+    expect(detectLanguage('web/index', '<?php echo "hi"; ?>').languageId).toBe('php');
+    expect(detectLanguage('cmd/app', 'package main\nfunc main() {}').languageId).toBe('go');
+    expect(detectLanguage('lib/core', 'use std::io;\npub fn run() -> u32 { 1 }').languageId).toBe('rust');
+    expect(detectLanguage('src/Order', 'package com.acme;\npublic class Order {}').languageId).toBe('java');
+
+    const jsWithTsSyntax = detectLanguage(
+      'src/typed.js',
+      'export interface Bad { id: string; }\nexport function check(x: string): boolean { return true; }',
+    );
+    expect(jsWithTsSyntax.languageId).toBe('javascript');
+    expect(jsWithTsSyntax.signals).toContain('mismatch:ts_syntax_in_js_ext');
+    expect(jsWithTsSyntax.uncertain).toBe(true);
+
+    const emptyUnknown = detectLanguage('', '');
+    expect(emptyUnknown.languageId).toBe('unknown');
+    expect(emptyUnknown.uncertain).toBe(true);
+
+    for (const manifest of ['package-lock.json', 'pyproject.toml', 'go.mod', 'Cargo.toml']) {
+      expect(detectLanguage(manifest, '').languageId).toBe('manifest');
+    }
+  });
+
+  it('classifies markdown, CSS, markup, shell, and config files accurately without TS misclassification', () => {
+    const readmeWithTsSnippet = detectLanguage(
+      'README.md',
+      '# Guide\n```ts\nexport interface User { id: string }\nexport function greet(u: User): string { return u.id; }\n```',
+    );
+    expect(readmeWithTsSnippet.languageId).toBe('documentation');
+    expect(readmeWithTsSnippet.uncertain).toBe(false);
+    expect(readmeWithTsSnippet.confidence).toBeGreaterThanOrEqual(0.95);
+
+    expect(detectLanguage('src/styles/globals.css', 'body { color: #fff; }').languageId).toBe('stylesheet');
+    expect(detectLanguage('public/index.html', '<!doctype html><html></html>').languageId).toBe('markup');
+    expect(detectLanguage('scripts/deploy.sh', '#!/usr/bin/env bash\necho ok').languageId).toBe('shell');
+    expect(detectLanguage('tsconfig.json', '{"compilerOptions":{}}').languageId).toBe('config');
+    expect(detectLanguage('.gitignore', 'node_modules/\n.env.local').languageId).toBe('config');
+    expect(detectLanguage('.env.example', 'GEMINI_MODEL=').languageId).toBe('config');
+  });
 });

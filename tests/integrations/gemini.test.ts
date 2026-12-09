@@ -187,4 +187,74 @@ describe('GeminiClient', () => {
       code: 'GEMINI_TIMEOUT',
     });
   });
+
+  it('verifies Gemini connectivity safely via minimal models.get probe without leaking API key', async () => {
+    const unconfigured = new GeminiClient({ apiKey: '', model: '' });
+    const unconfRes = await unconfigured.verifyConnectivity();
+    expect(unconfRes.status).toBe('not_configured');
+    expect(unconfRes.ok).toBe(false);
+
+    const okClient = new GeminiClient({
+      apiKey: 'AIzaFakeKey123456',
+      model: 'gemini-test-model',
+      getModelImpl: async ({ model }) => ({ name: `models/${model}` }),
+    });
+    const okRes = await okClient.verifyConnectivity();
+    expect(okRes.status).toBe('passed');
+    expect(okRes.ok).toBe(true);
+    expect(okRes.message).toContain('gemini-test-model');
+
+    const secretKey = 'AIzaSuperSecretKeyShouldNeverLeak99';
+    const invalidClient = new GeminiClient({
+      apiKey: secretKey,
+      model: 'gemini-test-model',
+      getModelImpl: async () => {
+        const err = new Error(`API key not valid: ${secretKey}`) as Error & { status?: number };
+        err.status = 401;
+        throw err;
+      },
+    });
+    const badRes = await invalidClient.verifyConnectivity();
+    expect(badRes.status).toBe('failed');
+    expect(badRes.ok).toBe(false);
+    expect(badRes.message).not.toContain(secretKey);
+  });
+
+  it('retries once on transient HTTP 503 errors before succeeding', async () => {
+    let attempts = 0;
+    const retryClient = new GeminiClient({
+      apiKey: 'AIzaTestKey123',
+      model: 'gemini-3.5-flash-lite',
+      retryDelayMs: 0,
+      generateContentImpl: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          const err = new Error('Service temporarily unavailable') as Error & { status?: number };
+          err.status = 503;
+          throw err;
+        }
+        return {
+          text: JSON.stringify({
+            changeSummary: 'Recovered on retry.',
+            impactExplanations: [],
+            securityExplanation: 'None.',
+            regressionTests: [],
+            improvements: [],
+          }),
+        };
+      },
+    });
+
+    const res = await retryClient.generateImpactReasoning({
+      projectName: 'demo',
+      languagesSummary: 'TypeScript',
+      changedFilesSummary: 'src/a.ts',
+      impactGraphSummary: 'none',
+      securityFindingsSummary: 'none',
+      redactedDiffExcerpt: '+1',
+    });
+    expect(attempts).toBe(2);
+    expect(res.status).toBe('completed');
+    expect(res.output?.changeSummary).toBe('Recovered on retry.');
+  });
 });

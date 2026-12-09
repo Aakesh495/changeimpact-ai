@@ -29,11 +29,74 @@ function countIndent(line: string): number {
   return match?.[1]?.replace(/\t/g, '    ').length ?? 0;
 }
 
+function stripStringsAndComments(line: string): string {
+  let out = '';
+  let inQuote: '"' | "'" | null = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    const prev = i > 0 ? line[i - 1] : '';
+    if (inQuote) {
+      if (ch === inQuote && prev !== '\\') {
+        inQuote = null;
+      }
+      continue;
+    }
+    if (ch === '#') break;
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+      out += ' ';
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 function hasSevereUnbalancedBrackets(content: string): boolean {
   let parens = 0;
   let brackets = 0;
   let braces = 0;
-  for (const ch of content) {
+  let quote: '"' | "'" | null = null;
+  let triple = false;
+  let inComment = false;
+
+  for (let i = 0; i < content.length; i += 1) {
+    const ch = content[i]!;
+    if (inComment) {
+      if (ch === '\n') inComment = false;
+      continue;
+    }
+    if (quote) {
+      if (triple) {
+        if (content.slice(i, i + 3) === quote.repeat(3)) {
+          quote = null;
+          triple = false;
+          i += 2;
+        }
+      } else if (ch === '\\') {
+        i += 1;
+      } else if (ch === quote || ch === '\n') {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '#') {
+      inComment = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      if (content.slice(i, i + 3) === ch.repeat(3)) {
+        quote = ch;
+        triple = true;
+        i += 2;
+      } else {
+        quote = ch;
+        triple = false;
+      }
+      continue;
+    }
+
     if (ch === '(') parens += 1;
     else if (ch === ')') parens -= 1;
     else if (ch === '[') brackets += 1;
@@ -88,7 +151,10 @@ export class PythonLanguageAdapter implements LanguageAdapter {
       if (!trimmed || trimmed.startsWith('#')) continue;
 
       const indent = countIndent(rawLine);
-      closeBlocksAboveOrAt(indent, lineNum);
+      // Do not close an enclosing def/class block on a multi-line signature closing paren/bracket
+      if (!/^[)\]}]/.test(trimmed)) {
+        closeBlocksAboveOrAt(indent, lineNum);
+      }
 
       // `import a, b as c`
       const importMatch = trimmed.match(/^import\s+(.+)$/);
@@ -153,11 +219,12 @@ export class PythonLanguageAdapter implements LanguageAdapter {
         continue;
       }
 
-      // Call expression heuristic inside active block or module scope
+      // Call expression heuristic inside active block or module scope (excluding comments/strings)
       const owner = blockStack[blockStack.length - 1]?.symbol.id;
+      const codeOnly = stripStringsAndComments(trimmed);
       const callRegex = /\b([A-Za-z_]\w*)\s*\(/g;
       let match: RegExpExecArray | null;
-      while ((match = callRegex.exec(trimmed)) !== null) {
+      while ((match = callRegex.exec(codeOnly)) !== null) {
         const name = match[1];
         if (name && !PY_BUILTIN_SKIP.has(name) && name !== 'if' && name !== 'while' && name !== 'for' && name !== 'return') {
           calls.push({

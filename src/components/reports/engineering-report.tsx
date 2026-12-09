@@ -38,7 +38,10 @@ function toMarkdownReport(report: EngineeringImpactReport): string {
     '## Confidence & Limitations',
     `- Overall Confidence: ${report.confidenceAndLimitations.overallConfidence}`,
     `- Unverified AI Findings Rejected: ${report.confidenceAndLimitations.unverifiedFindingsRejected}`,
-    ...report.confidenceAndLimitations.notes.map((n) => `- ${n}`),
+    ...report.confidenceAndLimitations.limitations.map((n) => `- ${n}`),
+    '',
+    '## Informational Notes',
+    ...report.confidenceAndLimitations.informationalNotes.map((n) => `- ${n}`),
   ].join('\n');
 }
 
@@ -122,9 +125,19 @@ export function EngineeringReportPanel({ report }: { report: EngineeringImpactRe
                 {report.confidenceAndLimitations.unverifiedFindingsRejected}
               </strong>
             </p>
+            {report.executiveSummary.scoreCaveats.length > 0 && (
+              <ul className="mt-2 space-y-1 text-xs text-amber-200">
+                {report.executiveSummary.scoreCaveats.map((caveat, i) => (
+                  <li key={i} className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                    <span>{caveat}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <ul className="mt-2 space-y-1 text-xs text-slate-300">
-              {report.confidenceAndLimitations.notes.length > 0 ? (
-                report.confidenceAndLimitations.notes.slice(0, 6).map((note, i) => (
+              {report.confidenceAndLimitations.limitations.length > 0 ? (
+                report.confidenceAndLimitations.limitations.slice(0, 6).map((note, i) => (
                   <li key={i} className="flex items-start gap-2">
                     <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
                     <span>{note}</span>
@@ -134,6 +147,13 @@ export function EngineeringReportPanel({ report }: { report: EngineeringImpactRe
                 <li>No analysis limitations recorded.</li>
               )}
             </ul>
+            {report.confidenceAndLimitations.informationalNotes.length > 0 && (
+              <ul className="mt-2 space-y-1 border-t border-slate-800 pt-2 text-[11px] text-slate-400">
+                {report.confidenceAndLimitations.informationalNotes.map((info, i) => (
+                  <li key={i}>{info}</li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       </Card>
@@ -143,7 +163,7 @@ export function EngineeringReportPanel({ report }: { report: EngineeringImpactRe
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-violet-300" aria-hidden="true" />
-            Gemini Reasoning &amp; Regression Test Recommendations
+            AI Reasoning &amp; Regression Test Recommendations
           </CardTitle>
           <Badge tone={report.aiReasoning.status === 'completed' ? 'info' : 'warning'}>
             AI: {report.aiReasoning.status}
@@ -151,62 +171,69 @@ export function EngineeringReportPanel({ report }: { report: EngineeringImpactRe
         </div>
 
         {report.aiReasoning.status !== 'completed' ? (
-          <p className="text-sm text-slate-300">
+          <p className="rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-sm text-amber-100">
             {report.aiReasoning.reason ??
-              'Gemini reasoning was unavailable or disabled; deterministic static analysis completed.'}
+              'Gemini reasoning was unavailable or disabled; deterministic static analysis and grounded regression test recommendations completed.'}
           </p>
         ) : (
-          <div className="space-y-4">
-            {report.aiReasoning.impactExplanations.length > 0 && (
-              <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  AI Impact Hypotheses (Evidence-Checked)
-                </h3>
-                <ul className="mt-2 space-y-2">
-                  {report.aiReasoning.impactExplanations.map((h, i) => (
-                    <li key={i} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-100">{h.title}</span>
-                        <Badge tone="info">ai_inferred · {h.confidence}</Badge>
-                      </div>
-                      <p className="mt-1 font-mono text-cyan-200">
-                        {h.affectedFile}
-                        {h.affectedSymbol ? ` → ${h.affectedSymbol}` : ''}
-                      </p>
-                      <p className="mt-1 text-slate-300">{h.rationale}</p>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
+          report.aiReasoning.impactExplanations.length > 0 && (
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Recommended Regression Tests (Suggested Only — Not Executed)
+                AI Impact Hypotheses (Evidence-Checked)
               </h3>
               <ul className="mt-2 space-y-2">
-                {report.aiReasoning.regressionTests.map((t) => (
-                  <li key={t.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-100">{t.title}</span>
-                      <div className="flex gap-1.5">
-                        <Badge tone="warning">Recommended · Not Executed</Badge>
-                        <Badge tone={t.verificationStatus === 'verified' ? 'success' : 'neutral'}>
-                          {t.verificationStatus}
-                        </Badge>
-                      </div>
+                {report.aiReasoning.impactExplanations.map((h, i) => (
+                  <li key={i} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-100">{h.title}</span>
+                      <Badge tone="info">ai_inferred · {h.confidence}</Badge>
                     </div>
                     <p className="mt-1 font-mono text-cyan-200">
-                      Target: {t.targetFile}
-                      {t.targetSymbol ? ` (${t.targetSymbol})` : ''}
+                      {h.affectedFile}
+                      {h.affectedSymbol ? ` → ${h.affectedSymbol}` : ''}
                     </p>
-                    <p className="mt-1 text-slate-300">{t.rationale}</p>
+                    <p className="mt-1 text-slate-300">{h.rationale}</p>
                   </li>
                 ))}
               </ul>
             </div>
-          </div>
+          )
         )}
+
+        <div>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Recommended Regression Tests (Suggested Only — Not Executed)
+          </h3>
+          {report.aiReasoning.regressionTests.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-400">
+              No specific regression test targets identified for this diff.
+            </p>
+          ) : (
+            <ul className="mt-2 space-y-2">
+              {report.aiReasoning.regressionTests.map((t) => (
+                <li key={t.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-100">{t.title}</span>
+                    <div className="flex gap-1.5">
+                      <Badge tone={t.priority === 'high' ? 'danger' : 'warning'}>
+                        {t.priority} priority
+                      </Badge>
+                      <Badge tone="warning">Recommended · Not Executed</Badge>
+                      <Badge tone={t.verificationStatus === 'verified' ? 'success' : 'neutral'}>
+                        {t.verificationStatus}
+                      </Badge>
+                    </div>
+                  </div>
+                  <p className="mt-1 font-mono text-cyan-200">
+                    Target: {t.targetFile}
+                    {t.targetSymbol ? ` (${t.targetSymbol})` : ''}
+                  </p>
+                  <p className="mt-1 text-slate-300">{t.rationale}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </Card>
     </div>
   );

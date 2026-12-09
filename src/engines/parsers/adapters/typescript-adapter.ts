@@ -141,13 +141,32 @@ export class TypeScriptLanguageAdapter implements LanguageAdapter {
         });
       }
 
-      // Function declarations
-      if (ts.isFunctionDeclaration(node) && node.name) {
+      // Barrel re-exports: export { a, b } from './mod' or export * from './mod'
+      if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+        const specifiers: string[] = [];
+        if (node.exportClause && ts.isNamedExports(node.exportClause)) {
+          for (const el of node.exportClause.elements) {
+            specifiers.push(el.name.text);
+          }
+        } else {
+          specifiers.push('*');
+        }
+        const { startLine } = getLineSpan(sourceFile, node);
+        imports.push({
+          source: node.moduleSpecifier.text,
+          specifiers,
+          line: startLine,
+        });
+      }
+
+      // Function declarations (named or anonymous default export)
+      if (ts.isFunctionDeclaration(node) && (node.name || isNodeExported(node))) {
         const { startLine, endLine } = getLineSpan(sourceFile, node);
-        const symId = makeSymbolId(file.path, 'function', node.name.text, startLine);
+        const fnName = node.name?.text ?? 'default';
+        const symId = makeSymbolId(file.path, 'function', fnName, startLine);
         symbols.push({
           id: symId,
-          name: node.name.text,
+          name: fnName,
           kind: 'function',
           startLine,
           endLine,
@@ -230,7 +249,7 @@ export class TypeScriptLanguageAdapter implements LanguageAdapter {
                 exported,
               });
               decl.initializer.forEachChild((child) => visit(child, fnId, currentClassId));
-              return;
+              continue;
             }
             if (exported) {
               const { startLine, endLine } = getLineSpan(sourceFile, decl);
@@ -244,6 +263,46 @@ export class TypeScriptLanguageAdapter implements LanguageAdapter {
               });
             }
           }
+          decl.forEachChild((child) => visit(child, currentOwnerSymbolId, currentClassId));
+        }
+        return;
+      }
+
+      const resolveCheckerTarget = (expr: ts.Node, calleeName: string): string | undefined => {
+        if (!checker) return undefined;
+        let sym = checker.getSymbolAtLocation(expr);
+        if (sym && (sym.flags & ts.SymbolFlags.Alias) !== 0) {
+          try {
+            sym = checker.getAliasedSymbol(sym);
+          } catch {
+            // Keep original symbol when alias cannot be resolved
+          }
+        }
+        const decl = sym?.valueDeclaration ?? sym?.declarations?.[0];
+        if (!decl) return undefined;
+        const declFile = decl.getSourceFile().fileName.replace(/^\//, '');
+        const declStart = decl.getSourceFile().getLineAndCharacterOfPosition(decl.getStart()).line + 1;
+        return `${declFile}:${calleeName}:${declStart}`;
+      };
+
+      // JSX component references: <Component /> or <Component>
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const tag = node.tagName;
+        const tagText = ts.isIdentifier(tag)
+          ? tag.text
+          : ts.isPropertyAccessExpression(tag)
+            ? tag.name.text
+            : '';
+        // Skip intrinsic lowercase HTML elements like <div>
+        if (tagText && /^[A-Z]/.test(tagText)) {
+          const { startLine } = getLineSpan(sourceFile, node);
+          const loc = ts.isPropertyAccessExpression(tag) ? tag.name : tag;
+          calls.push({
+            callerSymbolId: currentOwnerSymbolId,
+            calleeName: tagText,
+            line: startLine,
+            resolvedTargetId: resolveCheckerTarget(loc, tagText),
+          });
         }
       }
 
@@ -272,26 +331,14 @@ export class TypeScriptLanguageAdapter implements LanguageAdapter {
         }
 
         if (calleeName) {
-          let resolvedTargetId: string | undefined;
-          if (checker) {
-            const targetSym = checker.getSymbolAtLocation(
-              ts.isPropertyAccessExpression(node.expression)
-                ? node.expression.name
-                : node.expression,
-            );
-            const decl = targetSym?.valueDeclaration ?? targetSym?.declarations?.[0];
-            if (decl) {
-              const declFile = decl.getSourceFile().fileName.replace(/^\//, '');
-              const declStart = decl.getSourceFile().getLineAndCharacterOfPosition(decl.getStart()).line + 1;
-              resolvedTargetId = `${declFile}:${calleeName}:${declStart}`;
-            }
-          }
-
+          const loc = ts.isPropertyAccessExpression(node.expression)
+            ? node.expression.name
+            : node.expression;
           calls.push({
             callerSymbolId: currentOwnerSymbolId,
             calleeName,
             line: startLine,
-            resolvedTargetId,
+            resolvedTargetId: resolveCheckerTarget(loc, calleeName),
           });
         }
       }

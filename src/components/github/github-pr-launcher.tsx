@@ -1,15 +1,58 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
-import { AlertCircle, GitPullRequest, Loader2 } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Clock, GitPullRequest, Loader2, ShieldCheck } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardTitle } from '@/components/ui/card';
-import type { EngineeringImpactReport } from '@/types/analysis';
+import { ErrorAlert } from '@/components/ui/error-alert';
+import { fetchApiEnvelope } from '@/lib/utils/client-api';
+import type { EngineeringImpactReport, GitHubRateLimit } from '@/types/analysis';
 
-interface ApiEnvelope {
+interface HealthEnvelope {
   ok: boolean;
-  data?: EngineeringImpactReport;
-  error?: { code: string; message: string };
+  data?: {
+    capabilities?: { githubTokenConfigured?: boolean };
+    githubRateLimit?: GitHubRateLimit;
+  };
+}
+
+interface ErrorState {
+  code?: string;
+  title: string;
+  message: string;
+}
+
+function getErrorTitle(code?: string): string {
+  switch (code) {
+    case 'GITHUB_AUTH_ERROR':
+      return 'GitHub Token Invalid or Expired';
+    case 'GITHUB_FORBIDDEN':
+      return 'Insufficient GitHub Permissions';
+    case 'GITHUB_RATE_LIMITED':
+      return 'GitHub Primary Rate Limit Exhausted';
+    case 'GITHUB_SECONDARY_RATE_LIMITED':
+      return 'GitHub Secondary Rate Limit Triggered';
+    case 'GITHUB_NOT_FOUND':
+      return 'Pull Request or Repository Not Found';
+    case 'SSRF_BLOCKED':
+    case 'INVALID_GITHUB_URL':
+      return 'Invalid or Blocked GitHub URL';
+    default:
+      return 'GitHub PR Analysis Failed';
+  }
+}
+
+function formatResetTimestamp(iso?: string): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZoneName: 'short',
+  });
 }
 
 export function GitHubPrLauncher({
@@ -20,47 +63,135 @@ export function GitHubPrLauncher({
   const [prUrl, setPrUrl] = useState('');
   const [includeAi, setIncludeAi] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ErrorState | null>(null);
+  const [tokenConfigured, setTokenConfigured] = useState<boolean | null>(null);
+  const [rateLimit, setRateLimit] = useState<GitHubRateLimit | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (typeof fetch !== 'function') return;
+
+    fetch('/api/health')
+      .then((res) => (res.ok ? (res.json() as Promise<HealthEnvelope>) : null))
+      .then((json) => {
+        if (cancelled || !json?.ok || !json.data) return;
+        if (typeof json.data.capabilities?.githubTokenConfigured === 'boolean') {
+          setTokenConfigured(json.data.capabilities.githubTokenConfigured);
+        }
+        if (json.data.githubRateLimit) {
+          setRateLimit(json.data.githubRateLimit);
+        }
+      })
+      .catch(() => {
+        // Ignore silent background status fetch failures (e.g. offline/unit renders)
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     const trimmed = prUrl.trim();
     if (!trimmed) {
-      setError('Enter a public GitHub Pull Request URL (https://github.com/owner/repo/pull/123).');
+      setError({
+        code: 'INVALID_GITHUB_URL',
+        title: 'Invalid GitHub URL',
+        message: 'Enter a public GitHub Pull Request URL (https://github.com/owner/repo/pull/123).',
+      });
       return;
     }
 
     setLoading(true);
     try {
-      const res = await fetch('/api/analyze/github', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prUrl: trimmed, includeAiExplanation: includeAi }),
-      });
-      const json = (await res.json()) as ApiEnvelope;
-      if (!res.ok || !json.ok || !json.data) {
-        setError(json.error?.message ?? 'Failed to analyze GitHub Pull Request.');
+      const result = await fetchApiEnvelope<
+        EngineeringImpactReport,
+        { githubRateLimit?: GitHubRateLimit }
+      >(
+        '/api/analyze/github',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prUrl: trimmed, includeAiExplanation: includeAi }),
+        },
+        'Failed to analyze GitHub Pull Request.',
+      );
+      if (result.meta?.githubRateLimit) {
+        setRateLimit(result.meta.githubRateLimit);
+      }
+      if (!result.ok || !result.data) {
+        setError({
+          code: result.errorCode,
+          title: getErrorTitle(result.errorCode),
+          message: result.errorMessage ?? 'Failed to analyze GitHub Pull Request.',
+        });
         return;
       }
-      onReportReady(json.data);
+      onReportReady(result.data);
     } catch {
-      setError('Network error while fetching GitHub Pull Request.');
+      setError({
+        title: 'Network Error',
+        message: 'Network error while fetching GitHub Pull Request.',
+      });
     } finally {
       setLoading(false);
     }
   }
 
+  const formattedReset = formatResetTimestamp(rateLimit?.resetAt);
+  const authMode = rateLimit
+    ? rateLimit.authenticated
+    : tokenConfigured;
+
   return (
     <Card>
-      <CardTitle className="flex items-center gap-2">
-        <GitPullRequest className="h-4 w-4 text-sky-300" aria-hidden="true" />
-        Public GitHub Pull Request Analysis
-      </CardTitle>
-      <CardDescription>
-        Read-only GitHub REST API integration with strict SSRF allowlisting (<code>https://github.com</code>{' '}
-        only, redirects disabled, capped at 15 changed files / 2+2N requests).
-      </CardDescription>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <CardTitle className="flex items-center gap-2">
+            <GitPullRequest className="h-4 w-4 text-sky-300" aria-hidden="true" />
+            Public GitHub Pull Request Analysis
+          </CardTitle>
+          <CardDescription>
+            Read-only GitHub REST API integration with strict SSRF allowlisting (<code>https://github.com</code>{' '}
+            only, redirects disabled, paginated up to 200 changed files with unified-patch fallback, SHA-cached &amp; retry-protected).
+          </CardDescription>
+        </div>
+        {authMode !== null && (
+          <Badge tone={authMode ? 'success' : 'warning'}>
+            <ShieldCheck className="mr-1 h-3 w-3" aria-hidden="true" />
+            {authMode ? 'Server GITHUB_TOKEN (5,000 req/hr)' : 'Unauthenticated (60 req/hr)'}
+          </Badge>
+        )}
+      </div>
+
+      {rateLimit && (
+        <div
+          aria-label="GitHub API quota status"
+          className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300"
+        >
+          <span>
+            Remaining API Quota:{' '}
+            <strong className="text-slate-100">
+              {rateLimit.remaining !== undefined ? rateLimit.remaining : '—'}
+              {rateLimit.limit !== undefined ? ` / ${rateLimit.limit}` : ''}
+            </strong>
+          </span>
+          {formattedReset && (
+            <span className="flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+              Resets at <strong className="text-slate-100">{formattedReset}</strong>
+            </span>
+          )}
+          {rateLimit.retryAfterSeconds !== undefined && (
+            <span>
+              Retry-After: <strong className="text-amber-200">{rateLimit.retryAfterSeconds}s</strong>
+            </span>
+          )}
+          {rateLimit.cached && <Badge tone="info">Cached PR Response</Badge>}
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="mt-5 space-y-4">
         <div>
@@ -73,7 +204,9 @@ export function GitHubPrLauncher({
             placeholder="https://github.com/owner/repo/pull/123"
             value={prUrl}
             onChange={(e) => setPrUrl(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? 'github-pr-error' : undefined}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400"
           />
         </div>
 
@@ -88,14 +221,12 @@ export function GitHubPrLauncher({
         </label>
 
         {error && (
-          <div
-            role="alert"
-            aria-live="polite"
-            className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-950/50 p-3 text-xs text-rose-200"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{error}</span>
-          </div>
+          <ErrorAlert
+            id="github-pr-error"
+            title={error.title}
+            message={error.message}
+            badge={error.code ? <Badge tone="danger">{error.code}</Badge> : undefined}
+          />
         )}
 
         <Button type="submit" disabled={loading}>

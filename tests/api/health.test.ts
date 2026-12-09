@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { GET } from '@/app/api/health/route';
+import { resetSharedGitHubClientForTests } from '@/integrations/github/client';
 import { HealthResponseDataSchema, createSuccessEnvelopeSchema } from '@/lib/validation';
 
 const HealthEnvelopeSchema = createSuccessEnvelopeSchema(HealthResponseDataSchema);
@@ -9,6 +10,7 @@ describe('GET /api/health', () => {
 
   afterEach(() => {
     process.env = { ...originalEnv };
+    resetSharedGitHubClientForTests();
   });
 
   it('returns 200 with boolean-only capabilities and geminiConfigured=false when model is unset', async () => {

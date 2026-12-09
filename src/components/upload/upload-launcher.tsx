@@ -1,15 +1,53 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { Upload, Sparkles, Code2, AlertCircle, Loader2 } from 'lucide-react';
+import { Upload, Sparkles, Code2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardTitle } from '@/components/ui/card';
+import { ErrorAlert } from '@/components/ui/error-alert';
+import { fetchApiEnvelope } from '@/lib/utils/client-api';
 import type { EngineeringImpactReport } from '@/types/analysis';
 
-interface ApiEnvelope {
-  ok: boolean;
-  data?: EngineeringImpactReport;
-  error?: { code: string; message: string };
+function SnapshotUploadFieldset({
+  idPrefix,
+  legend,
+  onZipChange,
+  onFilesChange,
+}: {
+  idPrefix: string;
+  legend: string;
+  onZipChange: (file: File | null) => void;
+  onFilesChange: (files: FileList | null) => void;
+}) {
+  return (
+    <fieldset className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+      <legend className="px-1 text-sm font-semibold text-slate-100">{legend}</legend>
+      <div>
+        <label htmlFor={`${idPrefix}-zip`} className="block text-xs text-slate-300">
+          Option A: {legend} .zip archive
+        </label>
+        <input
+          id={`${idPrefix}-zip`}
+          type="file"
+          accept=".zip"
+          onChange={(e) => onZipChange(e.target.files?.[0] ?? null)}
+          className="mt-1 block w-full text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-cyan-200 hover:file:bg-slate-700"
+        />
+      </div>
+      <div>
+        <label htmlFor={`${idPrefix}-files`} className="block text-xs text-slate-300">
+          Option B: {legend} source files
+        </label>
+        <input
+          id={`${idPrefix}-files`}
+          type="file"
+          multiple
+          onChange={(e) => onFilesChange(e.target.files)}
+          className="mt-1 block w-full text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-100 hover:file:bg-slate-700"
+        />
+      </div>
+    </fieldset>
+  );
 }
 
 export function UploadLauncher({
@@ -47,13 +85,16 @@ export function UploadLauncher({
 
     setLoading(true);
     try {
-      const res = await fetch('/api/analyze/upload', { method: 'POST', body: form });
-      const json = (await res.json()) as ApiEnvelope;
-      if (!res.ok || !json.ok || !json.data) {
-        setError(json.error?.message ?? 'Analysis failed. Verify file sizes (max 4 MB total).');
+      const result = await fetchApiEnvelope<EngineeringImpactReport>(
+        '/api/analyze/upload',
+        { method: 'POST', body: form },
+        'Analysis failed. Verify file sizes (max 4 MB total).',
+      );
+      if (!result.ok || !result.data) {
+        setError(result.errorMessage ?? 'Analysis failed.');
         return;
       }
-      onReportReady(json.data);
+      onReportReady(result.data);
     } catch {
       setError('Network error while uploading code for analysis.');
     } finally {
@@ -83,66 +124,23 @@ export function UploadLauncher({
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
             maxLength={120}
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400"
           />
         </div>
 
         <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4">
-            <h3 className="text-sm font-semibold text-slate-100">Baseline (Old Version)</h3>
-            <div>
-              <label htmlFor="before-zip" className="block text-xs text-slate-300">
-                Option A: Baseline .zip archive
-              </label>
-              <input
-                id="before-zip"
-                type="file"
-                accept=".zip"
-                onChange={(e) => setBeforeZip(e.target.files?.[0] ?? null)}
-                className="mt-1 block w-full text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-cyan-200 hover:file:bg-slate-700"
-              />
-            </div>
-            <div>
-              <label htmlFor="before-files" className="block text-xs text-slate-300">
-                Option B: Baseline source files
-              </label>
-              <input
-                id="before-files"
-                type="file"
-                multiple
-                onChange={(e) => setBeforeFiles(e.target.files)}
-                className="mt-1 block w-full text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-100 hover:file:bg-slate-700"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4">
-            <h3 className="text-sm font-semibold text-slate-100">Modified (New Version)</h3>
-            <div>
-              <label htmlFor="after-zip" className="block text-xs text-slate-300">
-                Option A: Modified .zip archive
-              </label>
-              <input
-                id="after-zip"
-                type="file"
-                accept=".zip"
-                onChange={(e) => setAfterZip(e.target.files?.[0] ?? null)}
-                className="mt-1 block w-full text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-cyan-200 hover:file:bg-slate-700"
-              />
-            </div>
-            <div>
-              <label htmlFor="after-files" className="block text-xs text-slate-300">
-                Option B: Modified source files
-              </label>
-              <input
-                id="after-files"
-                type="file"
-                multiple
-                onChange={(e) => setAfterFiles(e.target.files)}
-                className="mt-1 block w-full text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-100 hover:file:bg-slate-700"
-              />
-            </div>
-          </div>
+          <SnapshotUploadFieldset
+            idPrefix="before"
+            legend="Baseline (Old Version)"
+            onZipChange={setBeforeZip}
+            onFilesChange={setBeforeFiles}
+          />
+          <SnapshotUploadFieldset
+            idPrefix="after"
+            legend="Modified (New Version)"
+            onZipChange={setAfterZip}
+            onFilesChange={setAfterFiles}
+          />
         </div>
 
         <label className="flex items-center gap-2 text-xs text-slate-200">
@@ -155,16 +153,7 @@ export function UploadLauncher({
           Include Google Gemini explanation &amp; regression test suggestions (graceful deterministic fallback if unconfigured)
         </label>
 
-        {error && (
-          <div
-            role="alert"
-            aria-live="polite"
-            className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-950/50 p-3 text-xs text-rose-200"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{error}</span>
-          </div>
-        )}
+        {error && <ErrorAlert id="upload-form-error" message={error} />}
 
         <Button type="submit" disabled={loading}>
           {loading ? (
@@ -201,23 +190,26 @@ export function DualSnippetLauncher({
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch('/api/analyze/upload', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectName: 'dual-snippet-comparison',
-          inputMode: 'snippet',
-          includeAiExplanation: true,
-          beforeFiles: [{ path: filePath, content: beforeCode }],
-          afterFiles: [{ path: filePath, content: afterCode }],
-        }),
-      });
-      const json = (await res.json()) as ApiEnvelope;
-      if (!res.ok || !json.ok || !json.data) {
-        setError(json.error?.message ?? 'Snippet analysis failed.');
+      const result = await fetchApiEnvelope<EngineeringImpactReport>(
+        '/api/analyze/upload',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectName: 'dual-snippet-comparison',
+            inputMode: 'snippet',
+            includeAiExplanation: true,
+            beforeFiles: [{ path: filePath, content: beforeCode }],
+            afterFiles: [{ path: filePath, content: afterCode }],
+          }),
+        },
+        'Snippet analysis failed.',
+      );
+      if (!result.ok || !result.data) {
+        setError(result.errorMessage ?? 'Snippet analysis failed.');
         return;
       }
-      onReportReady(json.data);
+      onReportReady(result.data);
     } catch {
       setError('Network error while analyzing code snippets.');
     } finally {
@@ -283,16 +275,7 @@ export function DualSnippetLauncher({
           </div>
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            aria-live="polite"
-            className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-950/50 p-3 text-xs text-rose-200"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{error}</span>
-          </div>
-        )}
+        {error && <ErrorAlert id="snippet-form-error" message={error} />}
 
         <Button type="submit" disabled={loading}>
           {loading ? (
@@ -321,20 +304,23 @@ export function DemoScenarioLauncher({
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch('/api/analyze/demo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          scenarioId: 'polyglot-auth-billing-change',
-          includeAiExplanation: true,
-        }),
-      });
-      const json = (await res.json()) as ApiEnvelope;
-      if (!res.ok || !json.ok || !json.data) {
-        setError(json.error?.message ?? 'Demo scenario failed.');
+      const result = await fetchApiEnvelope<EngineeringImpactReport>(
+        '/api/analyze/demo',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            scenarioId: 'polyglot-auth-billing-change',
+            includeAiExplanation: true,
+          }),
+        },
+        'Demo scenario failed.',
+      );
+      if (!result.ok || !result.data) {
+        setError(result.errorMessage ?? 'Demo scenario failed.');
         return;
       }
-      onReportReady(json.data);
+      onReportReady(result.data);
     } catch {
       setError('Network error while running controlled demo.');
     } finally {
@@ -364,16 +350,7 @@ export function DemoScenarioLauncher({
         </ul>
       </div>
 
-      {error && (
-        <div
-          role="alert"
-          aria-live="polite"
-          className="mt-4 flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-950/50 p-3 text-xs text-rose-200"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <ErrorAlert id="demo-form-error" message={error} className="mt-4" />}
 
       <div className="mt-5">
         <Button onClick={runDemo} disabled={loading}>

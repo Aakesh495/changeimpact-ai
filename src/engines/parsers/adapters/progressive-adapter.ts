@@ -144,6 +144,15 @@ function extractCLikeIncludes(file: CodeFileEntry): ImportRef[] {
   return imports;
 }
 
+const PARTIAL_EXTRACTORS: Record<
+  string,
+  (file: CodeFileEntry) => { symbols: CodeSymbol[]; imports: ImportRef[] }
+> = {
+  go: extractGo,
+  rust: extractRust,
+  java: extractJava,
+};
+
 export class ProgressiveLanguageAdapter implements LanguageAdapter {
   readonly id = 'progressive-structural-and-lexical';
   readonly supportedLanguages = [
@@ -159,47 +168,23 @@ export class ProgressiveLanguageAdapter implements LanguageAdapter {
     'ruby',
     'dart',
     'manifest',
+    'documentation',
+    'stylesheet',
+    'config',
+    'markup',
+    'shell',
     'unknown',
   ] as const;
 
   parse(file: CodeFileEntry, detection: LanguageDetectionResult): ParsedFile {
     const caps = getLanguageCapabilities(detection.languageId);
+    const extractor = PARTIAL_EXTRACTORS[detection.languageId];
 
-    if (detection.languageId === 'go') {
-      const { symbols, imports } = extractGo(file);
+    if (extractor) {
+      const { symbols, imports } = extractor(file);
       return {
         path: file.path,
-        languageId: 'go',
-        confidence: detection.confidence,
-        capabilityTier: downgradeCapabilityTier(detection.tier, 'partial_structural'),
-        symbols,
-        imports,
-        calls: [],
-        parseStatus: 'partial',
-        limitations: [...caps.limitations],
-      };
-    }
-
-    if (detection.languageId === 'rust') {
-      const { symbols, imports } = extractRust(file);
-      return {
-        path: file.path,
-        languageId: 'rust',
-        confidence: detection.confidence,
-        capabilityTier: downgradeCapabilityTier(detection.tier, 'partial_structural'),
-        symbols,
-        imports,
-        calls: [],
-        parseStatus: 'partial',
-        limitations: [...caps.limitations],
-      };
-    }
-
-    if (detection.languageId === 'java') {
-      const { symbols, imports } = extractJava(file);
-      return {
-        path: file.path,
-        languageId: 'java',
+        languageId: detection.languageId,
         confidence: detection.confidence,
         capabilityTier: downgradeCapabilityTier(detection.tier, 'partial_structural'),
         symbols,

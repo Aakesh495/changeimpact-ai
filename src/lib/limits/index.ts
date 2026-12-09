@@ -18,14 +18,29 @@ export const RESOURCE_LIMITS = {
   MAX_AST_LINES_PER_FILE: 10_000,
   MAX_GRAPH_TRAVERSAL_DEPTH: 6,
   /**
-   * Unified GitHub PR changed-file cap (<= 15).
-   * Each PR analysis makes up to 2 + 2N requests (32 calls at N = 15),
-   * so GITHUB_TOKEN is required for reliable live demos vs. 60 req/hr unauth.
+   * GitHub PR changed-file cap and bounded fetching controls.
+   * Paginates `/pulls/{n}/files` up to GITHUB_MAX_PR_PAGES * 100 entries (capped at 200 files).
+   * Full `/contents` pairs are prioritized & capped (40 authenticated / 15 unauthenticated)
+   * with unified-patch fallback for remaining files so zero changed files are silently omitted.
    */
-  GITHUB_MAX_FILES: 15,
+  GITHUB_MAX_FILES: 200,
+  GITHUB_MAX_PR_PAGES: 3,
+  GITHUB_AUTH_CONTENT_FILES: 40,
+  GITHUB_UNAUTH_CONTENT_FILES: 15,
+  GITHUB_CONTENT_CONCURRENCY: 4,
+  GITHUB_MAX_CONTEXT_FILES: 8,
+  GITHUB_TOTAL_BUDGET_MS: 12_000,
   GITHUB_TIMEOUT_MS: 10_000,
+  GITHUB_MAX_RETRIES: 2,
+  GITHUB_RETRY_BASE_MS: 500,
+  GITHUB_MAX_RETRY_WAIT_MS: 5_000,
+  GITHUB_PR_CACHE_TTL_MS: 60_000,
+  GITHUB_CONTENT_CACHE_TTL_MS: 10 * 60 * 1000,
+  GITHUB_CACHE_MAX_ENTRIES: 200,
   GEMINI_TIMEOUT_MS: 18_000,
-  OSV_TIMEOUT_MS: 8_000,
+  OSV_TIMEOUT_MS: 4_500,
+  OSV_TOTAL_BUDGET_MS: 5_000,
+  OSV_DETAIL_CONCURRENCY: 5,
   OSV_CACHE_TTL_MS: 5 * 60 * 1000,
   ANALYSIS_TIMEOUT_MS: 25_000,
 } as const;
