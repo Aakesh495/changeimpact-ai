@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { analyzeCodeSnapshotPair, type PipelineDependencies } from '@/engines/pipeline';
-import { GitHubClient, GitHubIntegrationError } from '@/integrations/github/client';
+import {
+  getSharedGitHubClient,
+  GitHubClient,
+  GitHubIntegrationError,
+} from '@/integrations/github/client';
 import { getDemoScenario } from '@/lib/fixtures/demo-scenario';
 import { RESOURCE_LIMITS } from '@/lib/limits';
 import { analyzeRateLimiter, getClientKeyFromHeaders } from '@/lib/limits/rate-limit';
@@ -184,10 +188,16 @@ function mapGitHubError(err: GitHubIntegrationError): AppError {
       return new AppError('INVALID_GITHUB_URL', err.message, 400, false);
     case 'SSRF_BLOCKED':
       return new AppError('SSRF_BLOCKED', err.message, 403, false);
+    case 'GITHUB_AUTH_ERROR':
+      return new AppError('GITHUB_AUTH_ERROR', err.message, 401, false);
+    case 'GITHUB_FORBIDDEN':
+      return new AppError('GITHUB_FORBIDDEN', err.message, 403, false);
     case 'GITHUB_NOT_FOUND':
       return new AppError('GITHUB_NOT_FOUND', err.message, 404, false);
     case 'GITHUB_RATE_LIMITED':
       return new AppError('GITHUB_RATE_LIMITED', err.message, 429, true);
+    case 'GITHUB_SECONDARY_RATE_LIMITED':
+      return new AppError('GITHUB_SECONDARY_RATE_LIMITED', err.message, 429, true);
     case 'GITHUB_TIMEOUT':
       return new AppError('ANALYSIS_TIMEOUT', err.message, 504, true);
     default:
@@ -213,7 +223,7 @@ export async function handleAnalyzeGithub(
     }
 
     const parsed = AnalyzeGithubRequestSchema.parse(body);
-    const client = deps?.githubClient ?? new GitHubClient();
+    const client = deps?.githubClient ?? getSharedGitHubClient();
     const prSnapshot = await client.fetchPullRequestSnapshot(parsed.prUrl);
 
     const beforeFiles: CodeFileEntry[] = [];
@@ -244,19 +254,36 @@ export async function handleAnalyzeGithub(
       );
     }
 
+    if (report.meta) {
+      report.meta = {
+        ...report.meta,
+        githubRateLimit: prSnapshot.rateLimit,
+      };
+    }
+
     return NextResponse.json(
       okEnvelope(
         report,
         requestId,
         report.meta?.totalMs ?? Date.now() - startedAt,
         report.meta?.stageDurationsMs,
+        prSnapshot.rateLimit,
       ),
       { status: 200 },
     );
   } catch (error) {
+    const githubRateLimit =
+      error instanceof GitHubIntegrationError ? error.rateLimit : undefined;
     const mapped = error instanceof GitHubIntegrationError ? mapGitHubError(error) : error;
-    const safe = toSafeErrorPayload(mapped, requestId);
-    return NextResponse.json(safe.body, { status: safe.status });
+    const safe = toSafeErrorPayload(mapped, requestId, githubRateLimit);
+    const headers: Record<string, string> = {};
+    if (
+      safe.status === 429 &&
+      githubRateLimit?.retryAfterSeconds !== undefined
+    ) {
+      headers['Retry-After'] = String(githubRateLimit.retryAfterSeconds);
+    }
+    return NextResponse.json(safe.body, { status: safe.status, headers });
   }
 }
 

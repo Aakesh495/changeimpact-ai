@@ -10,7 +10,10 @@ export const ApiErrorCodeSchema = z.enum([
   'ARCHIVE_UNSAFE',
   'INVALID_GITHUB_URL',
   'SSRF_BLOCKED',
+  'GITHUB_AUTH_ERROR',
+  'GITHUB_FORBIDDEN',
   'GITHUB_RATE_LIMITED',
+  'GITHUB_SECONDARY_RATE_LIMITED',
   'GITHUB_NOT_FOUND',
   'RATE_LIMITED',
   'ANALYSIS_TIMEOUT',
@@ -36,10 +39,22 @@ export const StageDurationsSchema = z.object({
   reportGenerationMs: z.number().nonnegative(),
 });
 
+export const GitHubRateLimitSchema = z.object({
+  limit: z.number().int().nonnegative().optional(),
+  remaining: z.number().int().nonnegative().optional(),
+  used: z.number().int().nonnegative().optional(),
+  resetAt: z.string().optional(),
+  retryAfterSeconds: z.number().int().nonnegative().optional(),
+  resource: z.string().optional(),
+  authenticated: z.boolean(),
+  cached: z.boolean().optional(),
+});
+
 export const ApiMetaSchema = z.object({
   requestId: z.string(),
   durationMs: z.number().nonnegative().optional(),
   stageDurationsMs: StageDurationsSchema.optional(),
+  githubRateLimit: GitHubRateLimitSchema.optional(),
 });
 
 export const ApiErrorEnvelopeSchema = z.object({
@@ -73,6 +88,7 @@ export const HealthResponseDataSchema = z.object({
   version: z.string(),
   timestamp: z.string(),
   capabilities: HealthCapabilitiesSchema,
+  githubRateLimit: GitHubRateLimitSchema.optional(),
 });
 
 // -----------------------------------------------------------------------------
@@ -289,6 +305,7 @@ export const EngineeringImpactReportSchema = z.object({
     .object({
       totalMs: z.number().nonnegative(),
       stageDurationsMs: StageDurationsSchema,
+      githubRateLimit: GitHubRateLimitSchema.optional(),
     })
     .optional(),
 });
@@ -323,6 +340,11 @@ export const GitHubContentFileResponseSchema = z.object({
   size: z.number().nonnegative().optional(),
   encoding: z.string().optional(),
   content: z.string().optional(),
+});
+
+export const GitHubErrorResponseSchema = z.object({
+  message: z.string().optional(),
+  documentation_url: z.string().optional(),
 });
 
 export const OsvQueryBatchResponseSchema = z.object({
@@ -464,6 +486,7 @@ export function okEnvelope<T>(
   requestId: string,
   durationMs?: number,
   stageDurationsMs?: z.infer<typeof StageDurationsSchema>,
+  githubRateLimit?: z.infer<typeof GitHubRateLimitSchema>,
 ) {
   return {
     ok: true as const,
@@ -472,6 +495,7 @@ export function okEnvelope<T>(
       requestId,
       ...(durationMs !== undefined ? { durationMs } : {}),
       ...(stageDurationsMs !== undefined ? { stageDurationsMs } : {}),
+      ...(githubRateLimit !== undefined ? { githubRateLimit } : {}),
     },
   };
 }
@@ -479,7 +503,13 @@ export function okEnvelope<T>(
 export function toSafeErrorPayload(
   error: unknown,
   requestId: string,
+  githubRateLimit?: z.infer<typeof GitHubRateLimitSchema>,
 ): { status: number; body: z.infer<typeof ApiErrorEnvelopeSchema> } {
+  const meta = {
+    requestId,
+    ...(githubRateLimit !== undefined ? { githubRateLimit } : {}),
+  };
+
   if (error instanceof AppError) {
     return {
       status: error.httpStatus,
@@ -490,7 +520,7 @@ export function toSafeErrorPayload(
           message: error.message,
           retryable: error.retryable,
         },
-        meta: { requestId },
+        meta,
       },
     };
   }
@@ -505,7 +535,7 @@ export function toSafeErrorPayload(
           message: error.issues[0]?.message ?? 'Request validation failed.',
           retryable: false,
         },
-        meta: { requestId },
+        meta,
       },
     };
   }
@@ -519,7 +549,7 @@ export function toSafeErrorPayload(
         message: 'An unexpected internal error occurred.',
         retryable: false,
       },
-      meta: { requestId },
+      meta,
     },
   };
 }

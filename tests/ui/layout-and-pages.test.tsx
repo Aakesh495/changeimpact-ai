@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import HomePage from '@/app/page';
 import DashboardPage from '@/app/dashboard/page';
 import AnalyzePage from '@/app/analyze/page';
+import { GitHubPrLauncher } from '@/components/github/github-pr-launcher';
 import { SelfCheckDashboard } from '@/components/selfcheck/selfcheck-dashboard';
 import { Footer } from '@/components/layout/footer';
 import { Navbar } from '@/components/layout/navbar';
@@ -17,6 +18,10 @@ vi.mock('next/navigation', () => ({
 }));
 
 describe('Phase 9 UI & Accessibility Suite', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('renders Navbar with primary navigation landmark and route links', () => {
     render(<Navbar />);
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
@@ -200,8 +205,70 @@ describe('Phase 9 UI & Accessibility Suite', () => {
     );
 
     expect(screen.getByRole('table')).toBeInTheDocument();
-    expect(screen.getByText('verifyToken')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'verifyToken' })).toBeInTheDocument();
     expect(screen.getByText(/Recommended · Not Executed/i)).toBeInTheDocument();
     expect(screen.getByText('[REDACTED:stripe_secret_key:123456]')).toBeInTheDocument();
+  });
+
+  it('displays GitHub API quota, reset time, and clear auth/permission/rate-limit errors in GitHubPrLauncher', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/health') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              capabilities: { githubTokenConfigured: true },
+              githubRateLimit: {
+                limit: 5000,
+                remaining: 4992,
+                resetAt: '2026-12-09T14:30:00.000Z',
+                authenticated: true,
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          error: {
+            code: 'GITHUB_RATE_LIMITED',
+            message: 'GitHub API primary rate limit exceeded (Remaining quota: 0/5000).',
+            retryable: true,
+          },
+          meta: {
+            requestId: 'req_1',
+            githubRateLimit: {
+              limit: 5000,
+              remaining: 0,
+              resetAt: '2026-12-09T14:45:00.000Z',
+              authenticated: true,
+            },
+          },
+        }),
+        { status: 429 },
+      );
+    });
+
+    render(<GitHubPrLauncher onReportReady={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Server GITHUB_TOKEN \(5,000 req\/hr\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/4992 \/ 5000/)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Public GitHub PR URL/i), {
+      target: { value: 'https://github.com/acme/repo/pull/10' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Analyze GitHub PR/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/GitHub Primary Rate Limit Exhausted/i);
+      expect(screen.getByText(/0 \/ 5000/)).toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalled();
   });
 });

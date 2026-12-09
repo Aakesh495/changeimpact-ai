@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   GitHubClient,
   GitHubIntegrationError,
   encodeRepoPathSegments,
+  getSharedGitHubClient,
   parsePublicGitHubPrUrl,
+  parseRetryAfterSeconds,
+  resetSharedGitHubClientForTests,
   sanitizeRepoRelativePath,
 } from '@/integrations/github/client';
 
@@ -40,6 +43,17 @@ describe('parsePublicGitHubPrUrl (SSRF protection)', () => {
 });
 
 describe('GitHubClient', () => {
+  const originalToken = process.env.GITHUB_TOKEN;
+
+  afterEach(() => {
+    if (originalToken === undefined) {
+      delete process.env.GITHUB_TOKEN;
+    } else {
+      process.env.GITHUB_TOKEN = originalToken;
+    }
+    resetSharedGitHubClientForTests();
+  });
+
   it('fetches PR metadata, changed files, encodes path segments, and decodes contents', async () => {
     const beforeB64 = Buffer.from('export const x = 1;\n', 'utf8').toString('base64');
     const afterB64 = Buffer.from('export const x = 2;\n', 'utf8').toString('base64');
@@ -48,6 +62,7 @@ describe('GitHubClient', () => {
     const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
       requestedUrls.push(url);
+      expect(init?.method).toBe('GET');
       expect(init?.redirect).toBe('error');
 
       const headers = new Headers({
@@ -95,7 +110,7 @@ describe('GitHubClient', () => {
       return new Response('Not found', { status: 404, headers });
     };
 
-    const client = new GitHubClient({ fetchImpl: mockFetch });
+    const client = new GitHubClient({ fetchImpl: mockFetch, token: '' });
     const snapshot = await client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/7');
 
     expect(snapshot.metadata.title).toBe('Update x');
@@ -103,8 +118,71 @@ describe('GitHubClient', () => {
     expect(snapshot.files[0]?.beforeContent).toBe('export const x = 1;\n');
     expect(snapshot.files[0]?.afterContent).toBe('export const x = 2;\n');
     expect(snapshot.rateLimit.remaining).toBe(57);
+    expect(snapshot.rateLimit.limit).toBe(60);
     expect(snapshot.rateLimit.authenticated).toBe(false);
+    expect(snapshot.rateLimit.cached).toBe(false);
     expect(requestedUrls.some((u) => u.includes('/contents/src/my%20folder/index%20file.ts?ref='))).toBe(true);
+  });
+
+  it('uses server-side GITHUB_TOKEN via Bearer auth, remains read-only, and caches repeated PR/SHA calls', async () => {
+    process.env.GITHUB_TOKEN = 'ghp_server_env_token_abc12345';
+    let callCount = 0;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      callCount += 1;
+      expect(init?.method).toBe('GET');
+      expect((init?.headers as Record<string, string>)?.Authorization).toBe(
+        'Bearer ghp_server_env_token_abc12345',
+      );
+
+      const url = String(input);
+      const headers = new Headers({
+        'x-ratelimit-limit': '5000',
+        'x-ratelimit-remaining': String(5000 - callCount),
+        'x-ratelimit-reset': '1796800000',
+      });
+
+      if (url.endsWith('/pulls/12')) {
+        return new Response(
+          JSON.stringify({
+            title: 'Authenticated PR',
+            state: 'open',
+            base: { sha: '1111111aaaaaaa' },
+            head: { sha: '2222222bbbbbbb' },
+          }),
+          { status: 200, headers },
+        );
+      }
+      if (url.endsWith('/pulls/12/files?per_page=100')) {
+        return new Response(
+          JSON.stringify([{ filename: 'src/app.ts', status: 'added' }]),
+          { status: 200, headers },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          type: 'file',
+          size: 15,
+          encoding: 'base64',
+          content: Buffer.from('export const v = 1;', 'utf8').toString('base64'),
+        }),
+        { status: 200, headers },
+      );
+    };
+
+    const client = new GitHubClient({ fetchImpl: mockFetch });
+    const first = await client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/12');
+    expect(first.rateLimit.authenticated).toBe(true);
+    expect(first.rateLimit.limit).toBe(5000);
+    expect(first.rateLimit.remaining).toBe(4997);
+    expect(first.rateLimit.cached).toBe(false);
+    expect(callCount).toBe(3);
+
+    const second = await client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/12');
+    expect(callCount).toBe(3);
+    expect(second.rateLimit.cached).toBe(true);
+    expect(second.rateLimit.authenticated).toBe(true);
+    expect(client.getLastRateLimit()?.remaining).toBe(4997);
   });
 
   it('rejects . and .. path traversal inside PR file paths and encodes safe path segments', async () => {
@@ -131,7 +209,7 @@ describe('GitHubClient', () => {
       );
     };
 
-    const client = new GitHubClient({ fetchImpl: mockFetch });
+    const client = new GitHubClient({ fetchImpl: mockFetch, token: '' });
     await expect(
       client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/1'),
     ).rejects.toMatchObject({
@@ -172,29 +250,214 @@ describe('GitHubClient', () => {
       );
     };
 
-    const client = new GitHubClient({ fetchImpl: mockFetch, maxFiles: 40 });
+    const client = new GitHubClient({ fetchImpl: mockFetch, maxFiles: 40, token: '' });
     const snapshot = await client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/9');
     expect(snapshot.files).toHaveLength(15);
     expect(snapshot.metadata.totalChangedFiles).toBe(20);
     expect(snapshot.metadata.truncatedFilesCount).toBe(5);
   });
 
-  it('surfaces rate limit errors with safe guidance and no token leakage', async () => {
+  it('surfaces HTTP 401 invalid or expired token errors clearly without retrying or leaking token', async () => {
+    const expiredToken = 'ghp_expired_secret_token_99999';
+    let calls = 0;
+
+    const mockFetch: typeof fetch = async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ message: 'Bad credentials - token expired' }), {
+        status: 401,
+        headers: { 'x-ratelimit-limit': '60', 'x-ratelimit-remaining': '59' },
+      });
+    };
+
+    const client = new GitHubClient({ fetchImpl: mockFetch, token: expiredToken, maxRetries: 2 });
+    await expect(
+      client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/1'),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(GitHubIntegrationError);
+      const ghErr = err as GitHubIntegrationError;
+      expect(ghErr.code).toBe('GITHUB_AUTH_ERROR');
+      expect(ghErr.statusCode).toBe(401);
+      expect(ghErr.retryable).toBe(false);
+      expect(ghErr.message).toContain('expired');
+      expect(ghErr.message).not.toContain(expiredToken);
+      return true;
+    });
+    expect(calls).toBe(1);
+  });
+
+  it('distinguishes HTTP 403 insufficient permissions from rate limits without retrying', async () => {
+    const token = 'ghp_insufficient_scope_token_12345';
+    let calls = 0;
+
+    const mockFetch: typeof fetch = async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ message: 'Resource not accessible by personal access token' }),
+        {
+          status: 403,
+          headers: {
+            'x-ratelimit-limit': '5000',
+            'x-ratelimit-remaining': '4990',
+            'x-ratelimit-reset': '1796800000',
+          },
+        },
+      );
+    };
+
+    const client = new GitHubClient({ fetchImpl: mockFetch, token, maxRetries: 2 });
+    await expect(
+      client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/1'),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(GitHubIntegrationError);
+      const ghErr = err as GitHubIntegrationError;
+      expect(ghErr.code).toBe('GITHUB_FORBIDDEN');
+      expect(ghErr.statusCode).toBe(403);
+      expect(ghErr.retryable).toBe(false);
+      expect(ghErr.message).toMatch(/insufficient token permissions/i);
+      expect(ghErr.message).not.toContain(token);
+      expect(ghErr.rateLimit?.remaining).toBe(4990);
+      return true;
+    });
+    expect(calls).toBe(1);
+  });
+
+  it('fails fast on exhausted primary rate limit when resetAt exceeds maxRetryWaitMs and never leaks token', async () => {
     const secretToken = 'ghp_super_secret_token_value_12345';
+    const sleepDurations: number[] = [];
+    const nowMs = 1_700_000_000_000;
+    const resetEpoch = Math.floor(nowMs / 1000) + 1800; // 30 minutes away
+
     const mockFetch: typeof fetch = async () =>
       new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
         status: 403,
-        headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1796800000' },
+        headers: {
+          'x-ratelimit-limit': '5000',
+          'x-ratelimit-remaining': '0',
+          'x-ratelimit-reset': String(resetEpoch),
+        },
       });
 
-    const client = new GitHubClient({ fetchImpl: mockFetch, token: secretToken });
+    const client = new GitHubClient({
+      fetchImpl: mockFetch,
+      token: secretToken,
+      nowFn: () => nowMs,
+      sleepFn: async (ms) => {
+        sleepDurations.push(ms);
+      },
+      maxRetries: 2,
+      maxRetryWaitMs: 5_000,
+    });
+
     try {
       await client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/1');
       expect.unreachable('Expected GitHubIntegrationError');
     } catch (err) {
       expect(err).toBeInstanceOf(GitHubIntegrationError);
-      expect((err as GitHubIntegrationError).code).toBe('GITHUB_RATE_LIMITED');
-      expect((err as GitHubIntegrationError).message).not.toContain(secretToken);
+      const ghErr = err as GitHubIntegrationError;
+      expect(ghErr.code).toBe('GITHUB_RATE_LIMITED');
+      expect(ghErr.message).toContain('0/5000');
+      expect(ghErr.message).not.toContain(secretToken);
+      expect(ghErr.rateLimit?.remaining).toBe(0);
+      expect(ghErr.rateLimit?.resetAt).toBe(new Date(resetEpoch * 1000).toISOString());
     }
+    expect(sleepDurations).toHaveLength(0);
+  });
+
+  it('retries secondary rate limits (403/429) honoring Retry-After and exponential backoff before succeeding or failing', async () => {
+    const sleepDurations: number[] = [];
+    let attempt = 0;
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/pulls/5') && attempt < 2) {
+        attempt += 1;
+        return new Response(
+          JSON.stringify({
+            message: 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.',
+          }),
+          {
+            status: 403,
+            headers: {
+              'retry-after': attempt === 1 ? '1' : '2',
+              'x-ratelimit-limit': '5000',
+              'x-ratelimit-remaining': '4950',
+              'x-ratelimit-reset': '1796800000',
+            },
+          },
+        );
+      }
+      const headers = new Headers({
+        'x-ratelimit-limit': '5000',
+        'x-ratelimit-remaining': '4949',
+        'x-ratelimit-reset': '1796800000',
+      });
+      if (url.endsWith('/pulls/5')) {
+        return new Response(
+          JSON.stringify({
+            title: 'Recovered after retry',
+            state: 'open',
+            base: { sha: 'aaaaaaa1' },
+            head: { sha: 'bbbbbbb2' },
+          }),
+          { status: 200, headers },
+        );
+      }
+      if (url.endsWith('/pulls/5/files?per_page=100')) {
+        return new Response(JSON.stringify([]), { status: 200, headers });
+      }
+      return new Response('Not found', { status: 404, headers });
+    };
+
+    const client = new GitHubClient({
+      fetchImpl: mockFetch,
+      token: 'ghp_valid_token_abc',
+      maxRetries: 2,
+      retryBaseDelayMs: 250,
+      maxRetryWaitMs: 5_000,
+      sleepFn: async (ms) => {
+        sleepDurations.push(ms);
+      },
+    });
+
+    const snapshot = await client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/5');
+    expect(snapshot.metadata.title).toBe('Recovered after retry');
+    expect(sleepDurations).toEqual([1000, 2000]);
+
+    // Exhausted retries on HTTP 429 secondary rate limit throws GITHUB_SECONDARY_RATE_LIMITED
+    const always429Sleep: number[] = [];
+    const clientExhausted = new GitHubClient({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ message: 'Secondary rate limit' }), {
+          status: 429,
+          headers: {
+            'retry-after': '1',
+            'x-ratelimit-limit': '5000',
+            'x-ratelimit-remaining': '4900',
+            'x-ratelimit-reset': '1796800000',
+          },
+        }),
+      token: 'ghp_valid_token_abc',
+      maxRetries: 2,
+      retryBaseDelayMs: 200,
+      maxRetryWaitMs: 5_000,
+      sleepFn: async (ms) => {
+        always429Sleep.push(ms);
+      },
+    });
+
+    await expect(
+      clientExhausted.fetchPullRequestSnapshot('https://github.com/acme/app/pull/5'),
+    ).rejects.toMatchObject({
+      code: 'GITHUB_SECONDARY_RATE_LIMITED',
+      statusCode: 429,
+    });
+    expect(always429Sleep).toEqual([1000, 1000]);
+  });
+
+  it('parses Retry-After seconds and HTTP-date headers and exposes shared singleton reset', () => {
+    const nowMs = Date.parse('2026-12-09T10:00:00.000Z');
+    expect(parseRetryAfterSeconds('45', nowMs)).toBe(45);
+    expect(parseRetryAfterSeconds('Wed, 09 Dec 2026 10:00:30 GMT', nowMs)).toBe(30);
+    expect(getSharedGitHubClient()).toBe(getSharedGitHubClient());
   });
 });

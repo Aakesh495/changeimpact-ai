@@ -25,6 +25,13 @@ All API routes live under `src/app/api/`, validate inputs and outputs with **one
       "geminiReasoningMs": 0.1,
       "evidenceValidationMs": 0.4,
       "reportGenerationMs": 0.6
+    },
+    "githubRateLimit": {
+      "limit": 5000,
+      "remaining": 4968,
+      "resetAt": "2026-12-09T06:24:00.000Z",
+      "authenticated": true,
+      "cached": false
     }
   }
 }
@@ -45,7 +52,7 @@ All API routes live under `src/app/api/`, validate inputs and outputs with **one
 }
 ```
 
-Standard error codes: `VALIDATION_ERROR`, `FILE_LIMIT_EXCEEDED`, `ARCHIVE_UNSAFE`, `INVALID_GITHUB_URL`, `SSRF_BLOCKED`, `GITHUB_RATE_LIMITED`, `GITHUB_NOT_FOUND`, `RATE_LIMITED`, `ANALYSIS_TIMEOUT`, `INTERNAL_ERROR`.
+Standard error codes: `VALIDATION_ERROR`, `FILE_LIMIT_EXCEEDED`, `ARCHIVE_UNSAFE`, `INVALID_GITHUB_URL`, `SSRF_BLOCKED`, `GITHUB_AUTH_ERROR`, `GITHUB_FORBIDDEN`, `GITHUB_RATE_LIMITED`, `GITHUB_SECONDARY_RATE_LIMITED`, `GITHUB_NOT_FOUND`, `RATE_LIMITED`, `ANALYSIS_TIMEOUT`, `INTERNAL_ERROR`.
 
 ---
 

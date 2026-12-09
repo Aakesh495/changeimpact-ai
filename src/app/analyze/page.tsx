@@ -117,6 +117,19 @@ export default function AnalyzePage() {
               Risk {currentReport.executiveSummary.riskScore}/100 (
               {currentReport.executiveSummary.overallRiskLevel.toUpperCase()})
             </Badge>
+            {currentReport.meta?.githubRateLimit && (
+              <Badge tone="neutral">
+                GitHub Quota:{' '}
+                {currentReport.meta.githubRateLimit.remaining ?? '—'}
+                {currentReport.meta.githubRateLimit.limit !== undefined
+                  ? `/${currentReport.meta.githubRateLimit.limit}`
+                  : ''}
+                {currentReport.meta.githubRateLimit.resetAt
+                  ? ` · Resets ${new Date(currentReport.meta.githubRateLimit.resetAt).toLocaleTimeString()}`
+                  : ''}
+                {currentReport.meta.githubRateLimit.cached ? ' · Cached' : ''}
+              </Badge>
+            )}
           </div>
           <Link
             href="/dashboard"
@@ -173,6 +186,13 @@ export default function AnalyzePage() {
             nodes={currentReport.impact.nodes}
             edges={currentReport.impact.edges}
             affectedModulesCount={currentReport.impact.affectedModulesCount}
+            diffFiles={currentReport.diff.files}
+            securityFindings={currentReport.security.findings}
+            vulnerabilities={currentReport.dependencies.vulnerabilities}
+            aiReasoning={currentReport.aiReasoning}
+            languagesDetected={currentReport.languages.detected}
+            dependenciesStatus={currentReport.dependencies.status}
+            manifestsScanned={currentReport.dependencies.manifestsScanned}
           />
         )}
         {activeTab === 'security' && (

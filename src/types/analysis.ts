@@ -13,6 +13,7 @@ import type {
   GeminiImpactHypothesisSchema,
   GeminiReasoningOutputSchema,
   GeminiRegressionTestSchema,
+  GitHubRateLimitSchema,
   HealthCapabilitiesSchema,
   HealthResponseDataSchema,
   ImpactEdgeSchema,
@@ -45,6 +46,7 @@ export type DependencyStatus = z.infer<typeof DependencyStatusSchema>;
 export type DependencyVulnerability = z.infer<typeof DependencyVulnerabilitySchema>;
 export type GeminiImpactHypothesis = z.infer<typeof GeminiImpactHypothesisSchema>;
 export type GeminiRegressionTest = z.infer<typeof GeminiRegressionTestSchema>;
+export type GitHubRateLimit = z.infer<typeof GitHubRateLimitSchema>;
 export type GeminiReasoningOutput = z.infer<typeof GeminiReasoningOutputSchema>;
 export type EngineeringImpactReport = z.infer<typeof EngineeringImpactReportSchema>;
 export type SelfCheckStatus = z.infer<typeof SelfCheckStatusSchema>;

@@ -6,9 +6,11 @@ import {
   handleAnalyzeUpload,
 } from '@/lib/api/analyze-handlers';
 import { GET as getSelfCheck } from '@/app/api/selfcheck/route';
+import { GitHubClient } from '@/integrations/github/client';
 import { OsvClient } from '@/integrations/osv/client';
 import { RESOURCE_LIMITS } from '@/lib/limits';
 import {
+  ApiErrorEnvelopeSchema,
   EngineeringImpactReportSchema,
   SelfCheckResponseDataSchema,
   createSuccessEnvelopeSchema,
@@ -161,6 +163,198 @@ describe('Analyze & SelfCheck API Routes (Fully Offline)', () => {
     const body = (await res.json()) as { ok: boolean; error: { code: string } };
     expect(body.ok).toBe(false);
     expect(body.error.code).toBe('SSRF_BLOCKED');
+  });
+
+  it('analyzes authenticated PR snapshots and surfaces quota, auth, permission, and rate-limit errors cleanly', async () => {
+    const secretToken = 'ghp_secret_route_token_987654';
+    const resetEpoch = 1796800000;
+    const expectedResetIso = new Date(resetEpoch * 1000).toISOString();
+
+    const okGithubClient = new GitHubClient({
+      token: secretToken,
+      fetchImpl: async (input, init) => {
+        expect(init?.method).toBe('GET');
+        expect((init?.headers as Record<string, string>)?.Authorization).toBe(
+          `Bearer ${secretToken}`,
+        );
+        const url = String(input);
+        const headers = new Headers({
+          'x-ratelimit-limit': '5000',
+          'x-ratelimit-remaining': '4988',
+          'x-ratelimit-reset': String(resetEpoch),
+        });
+        if (url.endsWith('/pulls/42')) {
+          return new Response(
+            JSON.stringify({
+              title: 'Auth PR',
+              state: 'open',
+              base: { sha: 'aaaaaaa1' },
+              head: { sha: 'bbbbbbb2' },
+            }),
+            { status: 200, headers },
+          );
+        }
+        if (url.endsWith('/pulls/42/files?per_page=100')) {
+          return new Response(
+            JSON.stringify([{ filename: 'src/util.ts', status: 'modified' }]),
+            { status: 200, headers },
+          );
+        }
+        if (url.includes('ref=aaaaaaa1')) {
+          return new Response(
+            JSON.stringify({
+              type: 'file',
+              size: 30,
+              encoding: 'base64',
+              content: Buffer.from('export function calc(x: number) { return x; }\n').toString('base64'),
+            }),
+            { status: 200, headers },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            type: 'file',
+            size: 35,
+            encoding: 'base64',
+            content: Buffer.from('export function calc(x: number) { return x * 2; }\n').toString('base64'),
+          }),
+          { status: 200, headers },
+        );
+      },
+    });
+
+    const okRes = await handleAnalyzeGithub(
+      new Request('http://localhost/api/analyze/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prUrl: 'https://github.com/acme/repo/pull/42',
+          includeAiExplanation: false,
+        }),
+      }),
+      { githubClient: okGithubClient, osvClient: createOfflineMockOsvClient() },
+    );
+    expect(okRes.status).toBe(200);
+    const okText = await okRes.text();
+    expect(okText).not.toContain(secretToken);
+    const okJson = ReportEnvelopeSchema.parse(JSON.parse(okText));
+    expect(okJson.data.sourceType).toBe('github_pr');
+    expect(okJson.meta.githubRateLimit).toMatchObject({
+      authenticated: true,
+      limit: 5000,
+      remaining: 4988,
+      resetAt: expectedResetIso,
+    });
+
+    // 401 Invalid / expired token
+    const invalidTokenClient = new GitHubClient({
+      token: secretToken,
+      maxRetries: 0,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ message: 'Bad credentials' }), { status: 401 }),
+    });
+    const authRes = await handleAnalyzeGithub(
+      new Request('http://localhost/api/analyze/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prUrl: 'https://github.com/acme/repo/pull/42' }),
+      }),
+      { githubClient: invalidTokenClient, osvClient: createOfflineMockOsvClient() },
+    );
+    expect(authRes.status).toBe(401);
+    const authJson = ApiErrorEnvelopeSchema.parse(await authRes.json());
+    expect(authJson.error.code).toBe('GITHUB_AUTH_ERROR');
+    expect(JSON.stringify(authJson)).not.toContain(secretToken);
+
+    // 403 Insufficient permissions
+    const forbiddenClient = new GitHubClient({
+      token: secretToken,
+      maxRetries: 0,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ message: 'Resource not accessible by personal access token' }),
+          {
+            status: 403,
+            headers: {
+              'x-ratelimit-limit': '5000',
+              'x-ratelimit-remaining': '4980',
+              'x-ratelimit-reset': String(resetEpoch),
+            },
+          },
+        ),
+    });
+    const forbiddenRes = await handleAnalyzeGithub(
+      new Request('http://localhost/api/analyze/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prUrl: 'https://github.com/acme/repo/pull/42' }),
+      }),
+      { githubClient: forbiddenClient, osvClient: createOfflineMockOsvClient() },
+    );
+    expect(forbiddenRes.status).toBe(403);
+    const forbiddenJson = ApiErrorEnvelopeSchema.parse(await forbiddenRes.json());
+    expect(forbiddenJson.error.code).toBe('GITHUB_FORBIDDEN');
+    expect(forbiddenJson.meta.githubRateLimit?.remaining).toBe(4980);
+
+    // 403 Primary rate limit exhausted -> 429 GITHUB_RATE_LIMITED
+    const primaryLimitClient = new GitHubClient({
+      token: secretToken,
+      maxRetries: 0,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+          status: 403,
+          headers: {
+            'x-ratelimit-limit': '5000',
+            'x-ratelimit-remaining': '0',
+            'x-ratelimit-reset': String(resetEpoch),
+          },
+        }),
+    });
+    const primaryRes = await handleAnalyzeGithub(
+      new Request('http://localhost/api/analyze/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prUrl: 'https://github.com/acme/repo/pull/42' }),
+      }),
+      { githubClient: primaryLimitClient, osvClient: createOfflineMockOsvClient() },
+    );
+    expect(primaryRes.status).toBe(429);
+    const primaryJson = ApiErrorEnvelopeSchema.parse(await primaryRes.json());
+    expect(primaryJson.error.code).toBe('GITHUB_RATE_LIMITED');
+    expect(primaryJson.meta.githubRateLimit?.remaining).toBe(0);
+    expect(primaryJson.meta.githubRateLimit?.resetAt).toBe(expectedResetIso);
+
+    // 429 Secondary rate limit with Retry-After exceeding wait budget -> 429 GITHUB_SECONDARY_RATE_LIMITED
+    const secondaryLimitClient = new GitHubClient({
+      token: secretToken,
+      maxRetryWaitMs: 1_000,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ message: 'You have exceeded a secondary rate limit.' }),
+          {
+            status: 429,
+            headers: {
+              'retry-after': '120',
+              'x-ratelimit-limit': '5000',
+              'x-ratelimit-remaining': '4950',
+              'x-ratelimit-reset': String(resetEpoch),
+            },
+          },
+        ),
+    });
+    const secondaryRes = await handleAnalyzeGithub(
+      new Request('http://localhost/api/analyze/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prUrl: 'https://github.com/acme/repo/pull/42' }),
+      }),
+      { githubClient: secondaryLimitClient, osvClient: createOfflineMockOsvClient() },
+    );
+    expect(secondaryRes.status).toBe(429);
+    expect(secondaryRes.headers.get('retry-after')).toBe('120');
+    const secondaryJson = ApiErrorEnvelopeSchema.parse(await secondaryRes.json());
+    expect(secondaryJson.error.code).toBe('GITHUB_SECONDARY_RATE_LIMITED');
+    expect(secondaryJson.meta.githubRateLimit?.retryAfterSeconds).toBe(120);
   });
 
   it('returns genuine SelfCheck status from build-time manifest', async () => {

@@ -24,12 +24,13 @@
 - **Safety Controls Implemented:** `x-goog-api-key` sent only from server code; error messages never echo the key; `AbortController` timeout (`18s` default); JSON schema enforced both in request (`responseJsonSchema`) and client-side runtime validation.
 
 ### B. GitHub REST API
-- **Official Endpoints Used:**
+- **Official Endpoints Used (Strictly Read-Only `GET`):**
   - `GET /repos/{owner}/{repo}/pulls/{pull_number}`
   - `GET /repos/{owner}/{repo}/pulls/{pull_number}/files?per_page=100`
   - `GET /repos/{owner}/{repo}/contents/{path}?ref={sha}`
 - **Call Budget & Quotas (`2 + 2N` vs. `60 req/hr`):** Each PR analysis executes `2` metadata/files calls plus up to `2` `/contents` calls (base + head) per changed file (`2 + 2N` total calls). With `maxFiles = 15`, one PR uses up to **32 API requests**—exceeding half of the **60 req/hr** unauthenticated IP quota on a single run. Therefore **`GITHUB_TOKEN` is required for reliable live demos** (raising the quota to **5,000 req/hr**). The `/contents` JSON endpoint omits Base64 `content` for files `> 1 MB`, which is safely below our **512 KB per-file cap**.
-- **Safety Controls Implemented:** Strict SSRF validator allowing only `https://github.com/<owner>/<repo>/pull/<number>` (rejecting `.` and `..` segments, private IPs, credentials in URL, non-443 ports), `redirect: 'error'` on `fetch`, path-traversal checks (`.`, `..`, `\0`) and `encodeURIComponent` segment encoding applied to both PR URL segments and returned PR file paths, with unified `maxFiles <= 15`.
+- **Caching, Timeouts & Resilience:** Module-level lazily created `getSharedGitHubClient()` caches PR snapshots (60s short TTL) and immutable commit-SHA file contents (10m TTL, bounded LRU cap of 200 entries) plus coalesces identical in-flight PR requests. Request timeouts (`10s`) cover both HTTP headers and JSON body reads. Controlled retries with exponential backoff (max 2 retries, 5s wait cap) honor `Retry-After` and `X-RateLimit-Reset` headers and fail fast on long hourly resets, returning distinct `GITHUB_AUTH_ERROR` (401 invalid/expired token), `GITHUB_FORBIDDEN` (403 insufficient permissions), `GITHUB_RATE_LIMITED` (429 primary quota), and `GITHUB_SECONDARY_RATE_LIMITED` (429 abuse/secondary limits) with `meta.githubRateLimit` quota/reset details.
+- **Safety Controls Implemented:** Server-only `GITHUB_TOKEN` (`Authorization: Bearer`), error/log token redaction, strict SSRF validator allowing only `https://github.com/<owner>/<repo>/pull/<number>` (rejecting `.` and `..` segments, private IPs, credentials in URL, non-443 ports), `redirect: 'error'` on `fetch`, path-traversal checks (`.`, `..`, `\0`) and `encodeURIComponent` segment encoding applied to both PR URL segments and returned PR file paths, with unified `maxFiles <= 15`.
 
 ### C. OSV.dev API
 - **Official Endpoints Used:**
