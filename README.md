@@ -15,7 +15,7 @@ ChangeImpact AI is a modular-monolith developer intelligence platform built with
 - **Evidence-Validated AI Reasoning:** Structured JSON explanations and regression test recommendations from Google Gemini (`@google/genai`), strictly validated against Zod schemas and actual repository symbols/paths.
 - **SelfCheck Verification Dashboard:** Reports genuine verification statuses (`passed`, `failed`, `not_checked`, `needs_attention`) from a build-time verification manifest and live environment checks.
 
----
+-----
 
 ## Local Setup
 
