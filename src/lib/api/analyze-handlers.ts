@@ -19,7 +19,25 @@ import {
   okEnvelope,
   toSafeErrorPayload,
 } from '@/lib/validation';
-import type { CodeFileEntry } from '@/types/analysis';
+import type { CodeFileEntry, EngineeringImpactReport, GitHubRateLimit } from '@/types/analysis';
+
+function buildReportSuccessResponse(
+  report: EngineeringImpactReport,
+  requestId: string,
+  startedAt: number,
+  githubRateLimit?: GitHubRateLimit,
+): NextResponse {
+  return NextResponse.json(
+    okEnvelope(
+      report,
+      requestId,
+      report.meta?.totalMs ?? Date.now() - startedAt,
+      report.meta?.stageDurationsMs,
+      githubRateLimit,
+    ),
+    { status: 200 },
+  );
+}
 
 function sanitizeFileEntries(entries: CodeFileEntry[]): CodeFileEntry[] {
   if (entries.length > RESOURCE_LIMITS.MAX_FILES_PER_SNAPSHOT) {
@@ -167,15 +185,7 @@ export async function handleAnalyzeUpload(
       { ...deps, includeAiExplanation },
     );
 
-    return NextResponse.json(
-      okEnvelope(
-        report,
-        requestId,
-        report.meta?.totalMs ?? Date.now() - startedAt,
-        report.meta?.stageDurationsMs,
-      ),
-      { status: 200 },
-    );
+    return buildReportSuccessResponse(report, requestId, startedAt);
   } catch (error) {
     const safe = toSafeErrorPayload(error, requestId);
     return NextResponse.json(safe.body, { status: safe.status });
@@ -261,15 +271,11 @@ export async function handleAnalyzeGithub(
       };
     }
 
-    return NextResponse.json(
-      okEnvelope(
-        report,
-        requestId,
-        report.meta?.totalMs ?? Date.now() - startedAt,
-        report.meta?.stageDurationsMs,
-        prSnapshot.rateLimit,
-      ),
-      { status: 200 },
+    return buildReportSuccessResponse(
+      report,
+      requestId,
+      startedAt,
+      prSnapshot.rateLimit,
     );
   } catch (error) {
     const githubRateLimit =
@@ -314,15 +320,7 @@ export async function handleAnalyzeDemo(
       includeAiExplanation: parsed.includeAiExplanation ?? deps?.includeAiExplanation ?? true,
     });
 
-    return NextResponse.json(
-      okEnvelope(
-        report,
-        requestId,
-        report.meta?.totalMs ?? Date.now() - startedAt,
-        report.meta?.stageDurationsMs,
-      ),
-      { status: 200 },
-    );
+    return buildReportSuccessResponse(report, requestId, startedAt);
   } catch (error) {
     const safe = toSafeErrorPayload(error, requestId);
     return NextResponse.json(safe.body, { status: safe.status });

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T08:24:00.000Z",
+  "generatedAt": "2026-12-09T10:48:00.000Z",
   "checks": {
     "tsStrict": {
       "status": "passed",
@@ -11,7 +11,7 @@
     },
     "vitest": {
       "status": "passed",
-      "details": "npm run test (vitest run) passed 71/71 tests across 15 test files (0 failed, 0 skipped)."
+      "details": "npm run test (vitest run) passed 82/82 tests across 17 test files (0 failed, 0 skipped)."
     },
     "nextBuild": {
       "status": "passed",
@@ -23,7 +23,7 @@
     },
     "liveExternalApis": {
       "status": "not_checked",
-      "details": "Offline tests verified mocked Gemini/GitHub/OSV transports and probes; click 'Verify Live Connectivity' on /selfcheck once GEMINI_API_KEY, GEMINI_MODEL, and GITHUB_TOKEN are configured."
+      "details": "Offline suites verified mocked external transports plus unmocked AST/diff/impact/zip/security engines; verify live external calls via /selfcheck once API credentials are configured."
     }
   }
 }

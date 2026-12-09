@@ -15,6 +15,7 @@ import { SecurityAndDependenciesPanel } from '@/components/security/security-pan
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => '/',
 }));
 
 describe('Phase 9 UI & Accessibility Suite', () => {

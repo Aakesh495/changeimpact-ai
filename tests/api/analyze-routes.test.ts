@@ -379,4 +379,74 @@ describe('Analyze & SelfCheck API Routes (Fully Offline)', () => {
     expect(testChecks.some((c) => c.id === 'e2e-github-pr-retrieval')).toBe(true);
     expect(testChecks.some((c) => c.id === 'e2e-pipeline-and-evidence')).toBe(true);
   });
+
+  it('rejects malformed JSON, empty snapshots, corrupted archives, and oversized single files cleanly', async () => {
+    const mockOsv = createOfflineMockOsvClient();
+
+    const badJsonUpload = await handleAnalyzeUpload(
+      new Request('http://localhost/api/analyze/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{broken-json',
+      }),
+      { osvClient: mockOsv },
+    );
+    expect(badJsonUpload.status).toBe(400);
+
+    const emptyUpload = await handleAnalyzeUpload(
+      new Request('http://localhost/api/analyze/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ beforeFiles: [], afterFiles: [] }),
+      }),
+      { osvClient: mockOsv },
+    );
+    expect(emptyUpload.status).toBe(400);
+
+    const oversizedSingleFile = await handleAnalyzeUpload(
+      new Request('http://localhost/api/analyze/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          beforeFiles: [],
+          afterFiles: [{ path: 'big.ts', content: 'x'.repeat(RESOURCE_LIMITS.MAX_SINGLE_FILE_BYTES + 1) }],
+        }),
+      }),
+      { osvClient: mockOsv },
+    );
+    expect(oversizedSingleFile.status).toBe(413);
+
+    const badZipForm = new FormData();
+    badZipForm.set(
+      'afterArchive',
+      new File([new Uint8Array([9, 8, 7, 6])], 'corrupt.zip', { type: 'application/zip' }),
+    );
+    const corruptZipRes = await handleAnalyzeUpload(
+      new Request('http://localhost/api/analyze/upload', { method: 'POST', body: badZipForm }),
+      { osvClient: mockOsv },
+    );
+    expect(corruptZipRes.status).toBe(400);
+    const corruptBody = ApiErrorEnvelopeSchema.parse(await corruptZipRes.json());
+    expect(corruptBody.error.code).toBe('ARCHIVE_UNSAFE');
+
+    const badDemoJson = await handleAnalyzeDemo(
+      new Request('http://localhost/api/analyze/demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{invalid',
+      }),
+      { osvClient: mockOsv },
+    );
+    expect(badDemoJson.status).toBe(400);
+
+    const badGithubJson = await handleAnalyzeGithub(
+      new Request('http://localhost/api/analyze/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{invalid',
+      }),
+      { osvClient: mockOsv },
+    );
+    expect(badGithubJson.status).toBe(400);
+  });
 });

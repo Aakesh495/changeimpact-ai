@@ -1,18 +1,13 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, Clock, GitPullRequest, Loader2, ShieldCheck } from 'lucide-react';
+import { Clock, GitPullRequest, Loader2, ShieldCheck } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardTitle } from '@/components/ui/card';
+import { ErrorAlert } from '@/components/ui/error-alert';
+import { fetchApiEnvelope } from '@/lib/utils/client-api';
 import type { EngineeringImpactReport, GitHubRateLimit } from '@/types/analysis';
-
-interface ApiEnvelope {
-  ok: boolean;
-  data?: EngineeringImpactReport;
-  error?: { code: string; message: string };
-  meta?: { githubRateLimit?: GitHubRateLimit };
-}
 
 interface HealthEnvelope {
   ok: boolean;
@@ -111,24 +106,30 @@ export function GitHubPrLauncher({
 
     setLoading(true);
     try {
-      const res = await fetch('/api/analyze/github', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prUrl: trimmed, includeAiExplanation: includeAi }),
-      });
-      const json = (await res.json()) as ApiEnvelope;
-      if (json.meta?.githubRateLimit) {
-        setRateLimit(json.meta.githubRateLimit);
+      const result = await fetchApiEnvelope<
+        EngineeringImpactReport,
+        { githubRateLimit?: GitHubRateLimit }
+      >(
+        '/api/analyze/github',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prUrl: trimmed, includeAiExplanation: includeAi }),
+        },
+        'Failed to analyze GitHub Pull Request.',
+      );
+      if (result.meta?.githubRateLimit) {
+        setRateLimit(result.meta.githubRateLimit);
       }
-      if (!res.ok || !json.ok || !json.data) {
+      if (!result.ok || !result.data) {
         setError({
-          code: json.error?.code,
-          title: getErrorTitle(json.error?.code),
-          message: json.error?.message ?? 'Failed to analyze GitHub Pull Request.',
+          code: result.errorCode,
+          title: getErrorTitle(result.errorCode),
+          message: result.errorMessage ?? 'Failed to analyze GitHub Pull Request.',
         });
         return;
       }
-      onReportReady(json.data);
+      onReportReady(result.data);
     } catch {
       setError({
         title: 'Network Error',
@@ -203,7 +204,9 @@ export function GitHubPrLauncher({
             placeholder="https://github.com/owner/repo/pull/123"
             value={prUrl}
             onChange={(e) => setPrUrl(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? 'github-pr-error' : undefined}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400"
           />
         </div>
 
@@ -218,18 +221,12 @@ export function GitHubPrLauncher({
         </label>
 
         {error && (
-          <div
-            role="alert"
-            aria-live="polite"
-            className="space-y-1 rounded-lg border border-rose-500/40 bg-rose-950/50 p-3 text-xs text-rose-200"
-          >
-            <div className="flex items-center gap-2 font-semibold text-rose-100">
-              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{error.title}</span>
-              {error.code && <Badge tone="danger">{error.code}</Badge>}
-            </div>
-            <p className="pl-6">{error.message}</p>
-          </div>
+          <ErrorAlert
+            id="github-pr-error"
+            title={error.title}
+            message={error.message}
+            badge={error.code ? <Badge tone="danger">{error.code}</Badge> : undefined}
+          />
         )}
 
         <Button type="submit" disabled={loading}>

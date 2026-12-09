@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { EngineeringImpactReport } from '@/types/analysis';
 
 interface AnalysisContextValue {
@@ -39,19 +39,18 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
     setRecentReports([]);
   }, []);
 
-  return (
-    <AnalysisContext.Provider
-      value={{
-        currentReport,
-        recentReports,
-        setActiveReport,
-        selectRecentReport,
-        clearSessionReports,
-      }}
-    >
-      {children}
-    </AnalysisContext.Provider>
+  const value = useMemo(
+    () => ({
+      currentReport,
+      recentReports,
+      setActiveReport,
+      selectRecentReport,
+      clearSessionReports,
+    }),
+    [currentReport, recentReports, setActiveReport, selectRecentReport, clearSessionReports],
   );
+
+  return <AnalysisContext.Provider value={value}>{children}</AnalysisContext.Provider>;
 }
 
 export function useAnalysisSession(): AnalysisContextValue {

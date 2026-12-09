@@ -116,14 +116,15 @@ export function SecurityAndDependenciesPanel({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
+              <caption className="sr-only">OSV.dev dependency vulnerabilities table</caption>
               <thead>
                 <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="py-2 pr-4 font-semibold">Package</th>
-                  <th className="py-2 pr-4 font-semibold">Ecosystem</th>
-                  <th className="py-2 pr-4 font-semibold">Version</th>
-                  <th className="py-2 pr-4 font-semibold">OSV ID</th>
-                  <th className="py-2 pr-4 font-semibold">Severity</th>
-                  <th className="py-2 font-semibold">Fixed In</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Package</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Ecosystem</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Version</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">OSV ID</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Severity</th>
+                  <th scope="col" className="py-2 font-semibold">Fixed In</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">

@@ -14,6 +14,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardTitle } from '@/components/ui/card';
+import { ErrorAlert } from '@/components/ui/error-alert';
+import { fetchApiEnvelope } from '@/lib/utils/client-api';
 import type { SelfCheckResponseData, SelfCheckStatus } from '@/types/analysis';
 
 function statusBadge(status: SelfCheckStatus) {
@@ -84,13 +86,16 @@ export function SelfCheckDashboard({
           : mode === 'e2e'
             ? '/api/selfcheck?verify=e2e'
             : '/api/selfcheck';
-      const res = await fetch(endpoint);
-      const json = (await res.json()) as { ok: boolean; data?: SelfCheckResponseData };
-      if (!res.ok || !json.ok || !json.data) {
-        setError('Could not load SelfCheck verification data.');
+      const result = await fetchApiEnvelope<SelfCheckResponseData>(
+        endpoint,
+        undefined,
+        'Could not load SelfCheck verification data.',
+      );
+      if (!result.ok || !result.data) {
+        setError(result.errorMessage ?? 'Could not load SelfCheck verification data.');
         return;
       }
-      setData(json.data);
+      setData(result.data);
     } catch {
       setError('Failed to fetch /api/selfcheck.');
     } finally {
@@ -156,9 +161,7 @@ export function SelfCheckDashboard({
         </div>
       </div>
 
-      {error && (
-        <Card className="border-rose-500/40 bg-rose-950/40 text-sm text-rose-200">{error}</Card>
-      )}
+      {error && <ErrorAlert message={error} />}
 
       <div className="grid gap-4 md:grid-cols-2">
         {data.criteria.map((group) => (

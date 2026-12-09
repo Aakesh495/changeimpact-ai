@@ -4,6 +4,7 @@ import { analyzeSnapshotDiff } from '@/engines/diff-analysis';
 import { analyzeChangeImpact } from '@/engines/impact-analysis';
 import { summarizeProjectLanguages } from '@/engines/language-detection/detector';
 import { ParserManager } from '@/engines/parsers/manager';
+import { analyzeCodeSnapshotPair } from '@/engines/pipeline';
 
 describe('Code Intelligence, Diff Analyzer & Change Impact Analyzer', () => {
   it('traces changed function through direct and transitive callers across files', () => {
@@ -73,5 +74,40 @@ describe('Code Intelligence, Diff Analyzer & Change Impact Analyzer', () => {
     expect(byLabel.get('src/routes.ts')?.impactState).toBe('transitively_affected');
     expect(impact.affectedModulesCount).toBe(2);
     expect(impact.edges.every((e) => e.source === 'deterministic')).toBe(true);
+  });
+
+  it('handles unchanged, added, removed, and large (>1200 lines) diff files plus full unmocked pipeline execution', async () => {
+    const bigBefore = Array.from({ length: 1300 }, (_, i) => `export const line_${i} = ${i};`).join('\n');
+    const bigAfter = Array.from({ length: 1300 }, (_, i) =>
+      i === 650 ? 'export const line_650 = 999999;' : `export const line_${i} = ${i};`,
+    ).join('\n');
+
+    const report = await analyzeCodeSnapshotPair(
+      {
+        sourceType: 'upload',
+        projectName: 'unmocked-pipeline-test',
+        beforeFiles: [
+          { path: 'src/unchanged.ts', content: 'export const same = 1;\n' },
+          { path: 'src/removed.ts', content: 'export const old = 1;\n' },
+          { path: 'src/big.ts', content: bigBefore },
+        ],
+        afterFiles: [
+          { path: 'src/unchanged.ts', content: 'export const same = 1;\n' },
+          { path: 'src/added.py', content: 'def compute(x: int) -> int:\n    return x + 1\n' },
+          { path: 'src/big.ts', content: bigAfter },
+        ],
+      },
+      { includeAiExplanation: false },
+    );
+
+    const statusByPath = new Map(report.diff.files.map((f) => [f.path, f.status]));
+    expect(statusByPath.has('src/unchanged.ts')).toBe(false);
+    expect(statusByPath.get('src/removed.ts')).toBe('removed');
+    expect(statusByPath.get('src/added.py')).toBe('added');
+    expect(statusByPath.get('src/big.ts')).toBe('modified');
+    expect(report.dependencies.status).toBe('complete');
+    expect(report.dependencies.vulnerabilities).toHaveLength(0);
+    expect(report.aiReasoning.status).toBe('unavailable');
+    expect(report.meta?.totalMs).toBeGreaterThanOrEqual(0);
   });
 });

@@ -497,7 +497,7 @@ function ImpactGraphInner(props: ImpactGraphPanelProps) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search file, function, CVE, package..."
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-400"
             />
           </div>
 
@@ -835,16 +835,17 @@ function ImpactGraphInner(props: ImpactGraphPanelProps) {
         </CardDescription>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
+            <caption className="sr-only">Accessible impact analysis breakdown table</caption>
             <thead>
               <tr className="border-b border-slate-800 text-slate-400">
-                <th className="py-2 pr-4 font-semibold">Node</th>
-                <th className="py-2 pr-4 font-semibold">File Path</th>
-                <th className="py-2 pr-4 font-semibold">Kind</th>
-                <th className="py-2 pr-4 font-semibold">Depth</th>
-                <th className="py-2 pr-4 font-semibold">Impact Type</th>
-                <th className="py-2 pr-4 font-semibold">Severity</th>
-                <th className="py-2 pr-4 font-semibold">Source</th>
-                <th className="py-2 font-semibold">Confidence</th>
+                <th scope="col" className="py-2 pr-4 font-semibold">Node</th>
+                <th scope="col" className="py-2 pr-4 font-semibold">File Path</th>
+                <th scope="col" className="py-2 pr-4 font-semibold">Kind</th>
+                <th scope="col" className="py-2 pr-4 font-semibold">Depth</th>
+                <th scope="col" className="py-2 pr-4 font-semibold">Impact Type</th>
+                <th scope="col" className="py-2 pr-4 font-semibold">Severity</th>
+                <th scope="col" className="py-2 pr-4 font-semibold">Source</th>
+                <th scope="col" className="py-2 font-semibold">Confidence</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">

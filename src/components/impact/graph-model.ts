@@ -1,3 +1,5 @@
+import { detectLanguage } from '@/engines/language-detection/detector';
+import { toPosixPath } from '@/lib/utils/path';
 import type {
   DependencyStatus,
   DependencyVulnerability,
@@ -133,10 +135,6 @@ function maxSeverityOf(a: SeverityLevel, b: SeverityLevel): SeverityLevel {
   return SEVERITY_ORDER[a] >= SEVERITY_ORDER[b] ? a : b;
 }
 
-function normalizePosix(p: string): string {
-  return p.replace(/\\/g, '/').replace(/^\/+/, '');
-}
-
 export function inferLanguageDisplay(
   filePath: string,
   diffByPath: Map<string, DiffFileSummary>,
@@ -145,28 +143,7 @@ export function inferLanguageDisplay(
   if (diff?.languageId) {
     return diff.languageId;
   }
-  const lower = filePath.toLowerCase();
-  if (lower.endsWith('.ts') || lower.endsWith('.tsx') || lower.endsWith('.mts') || lower.endsWith('.cts')) {
-    return 'typescript';
-  }
-  if (lower.endsWith('.js') || lower.endsWith('.jsx') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) {
-    return 'javascript';
-  }
-  if (lower.endsWith('.py') || lower.endsWith('.pyw')) {
-    return 'python';
-  }
-  if (
-    lower.endsWith('package.json') ||
-    lower.endsWith('requirements.txt') ||
-    lower.endsWith('go.mod') ||
-    lower.endsWith('cargo.toml')
-  ) {
-    return 'manifest';
-  }
-  if (lower.endsWith('.go')) return 'go';
-  if (lower.endsWith('.rs')) return 'rust';
-  if (lower.endsWith('.java')) return 'java';
-  return 'unknown';
+  return detectLanguage(filePath, '').languageId;
 }
 
 export interface BuildEnrichedGraphInput {
@@ -184,12 +161,12 @@ export interface BuildEnrichedGraphInput {
 export function buildEnrichedImpactGraph(input: BuildEnrichedGraphInput): EnrichedImpactGraph {
   const diffByPath = new Map<string, DiffFileSummary>();
   for (const df of input.diffFiles ?? []) {
-    diffByPath.set(normalizePosix(df.path), df);
+    diffByPath.set(toPosixPath(df.path), df);
   }
 
   const securityByFile = new Map<string, SecurityFinding[]>();
   for (const finding of input.securityFindings ?? []) {
-    const key = normalizePosix(finding.filePath);
+    const key = toPosixPath(finding.filePath);
     const list = securityByFile.get(key) ?? [];
     list.push(finding);
     securityByFile.set(key, list);
@@ -197,7 +174,7 @@ export function buildEnrichedImpactGraph(input: BuildEnrichedGraphInput): Enrich
 
   const vulnsByFile = new Map<string, DependencyVulnerability[]>();
   for (const vuln of input.vulnerabilities ?? []) {
-    const key = normalizePosix(vuln.filePath);
+    const key = toPosixPath(vuln.filePath);
     const list = vulnsByFile.get(key) ?? [];
     list.push(vuln);
     vulnsByFile.set(key, list);
@@ -205,7 +182,7 @@ export function buildEnrichedImpactGraph(input: BuildEnrichedGraphInput): Enrich
 
   const aiByFile = new Map<string, GeminiImpactHypothesis[]>();
   for (const hyp of input.aiReasoning?.impactExplanations ?? []) {
-    const key = normalizePosix(hyp.affectedFile);
+    const key = toPosixPath(hyp.affectedFile);
     const list = aiByFile.get(key) ?? [];
     list.push(hyp);
     aiByFile.set(key, list);
@@ -227,7 +204,7 @@ export function buildEnrichedImpactGraph(input: BuildEnrichedGraphInput): Enrich
   >();
 
   for (const node of input.nodes) {
-    const cleanPath = normalizePosix(node.filePath);
+    const cleanPath = toPosixPath(node.filePath);
     rawNodeMap.set(node.id, {
       id: node.id,
       label: node.label,
@@ -266,7 +243,7 @@ export function buildEnrichedImpactGraph(input: BuildEnrichedGraphInput): Enrich
   // Add real external vulnerable dependencies from OSV.dev linked from their manifest file
   const groupedExternalDeps = new Map<string, DependencyVulnerability[]>();
   for (const vuln of input.vulnerabilities ?? []) {
-    const depKey = `${normalizePosix(vuln.filePath)}::${vuln.ecosystem}:${vuln.packageName}@${vuln.version}`;
+    const depKey = `${toPosixPath(vuln.filePath)}::${vuln.ecosystem}:${vuln.packageName}@${vuln.version}`;
     const existing = groupedExternalDeps.get(depKey) ?? [];
     existing.push(vuln);
     groupedExternalDeps.set(depKey, existing);
@@ -275,7 +252,7 @@ export function buildEnrichedImpactGraph(input: BuildEnrichedGraphInput): Enrich
   for (const [depKey, vulns] of groupedExternalDeps.entries()) {
     const sample = vulns[0];
     if (!sample) continue;
-    const manifestPath = normalizePosix(sample.filePath);
+    const manifestPath = toPosixPath(sample.filePath);
     const manifestNodeId = `file:${manifestPath}`;
 
     if (!rawNodeMap.has(manifestNodeId)) {
@@ -319,7 +296,7 @@ export function buildEnrichedImpactGraph(input: BuildEnrichedGraphInput): Enrich
   // Include non-vulnerable, unchanged scanned manifests as unaffected baseline nodes only when code nodes already exist
   if (rawNodeMap.size > 0) {
     for (const manifest of input.manifestsScanned ?? []) {
-      const cleanManifest = normalizePosix(manifest);
+      const cleanManifest = toPosixPath(manifest);
       const manifestId = `file:${cleanManifest}`;
       if (!rawNodeMap.has(manifestId) && !diffByPath.has(cleanManifest)) {
         rawNodeMap.set(manifestId, {
@@ -343,7 +320,7 @@ export function buildEnrichedImpactGraph(input: BuildEnrichedGraphInput): Enrich
     .map((n) => n.id);
 
   for (const [idx, hyp] of (input.aiReasoning?.impactExplanations ?? []).entries()) {
-    const cleanFile = normalizePosix(hyp.affectedFile);
+    const cleanFile = toPosixPath(hyp.affectedFile);
     const existingForSymbol = hyp.affectedSymbol
       ? Array.from(rawNodeMap.values()).find(
           (n) => n.filePath === cleanFile && n.label === hyp.affectedSymbol,

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { toPosixPath } from '@/lib/utils/path';
 import type { CodeSymbol, ImpactEdge, ParsedFile } from '@/types/analysis';
 
 export interface IndexedSymbol extends CodeSymbol {
@@ -14,10 +15,6 @@ export interface CCRProject {
   edges: ImpactEdge[];
 }
 
-function normalizePosix(p: string): string {
-  return p.replace(/\\/g, '/').replace(/^\/+/, '');
-}
-
 function resolveImportPath(
   fromFile: string,
   importSource: string,
@@ -28,7 +25,7 @@ function resolveImportPath(
   if (languageId === 'typescript' || languageId === 'javascript') {
     let candidateBase: string | undefined;
     if (importSource.startsWith('.')) {
-      const dir = path.posix.dirname(normalizePosix(fromFile));
+      const dir = path.posix.dirname(toPosixPath(fromFile));
       candidateBase = path.posix.normalize(path.posix.join(dir, importSource));
     } else if (importSource.startsWith('@/')) {
       candidateBase = `src/${importSource.slice(2)}`;
