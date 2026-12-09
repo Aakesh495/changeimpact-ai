@@ -5,6 +5,7 @@ import type {
   CapabilityTierSchema,
   CodeFileEntrySchema,
   CodeSnapshotPairSchema,
+  DependencyStatusSchema,
   DependencyVulnerabilitySchema,
   DiffFileSummarySchema,
   DiffHunkSchema,
@@ -23,6 +24,7 @@ import type {
   SelfCheckItemSchema,
   SelfCheckResponseDataSchema,
   SelfCheckStatusSchema,
+  StageDurationsSchema,
 } from '@/lib/validation';
 
 export type ApiErrorCode = z.infer<typeof ApiErrorCodeSchema>;
@@ -39,6 +41,7 @@ export type DiffFileSummary = z.infer<typeof DiffFileSummarySchema>;
 export type ImpactNode = z.infer<typeof ImpactNodeSchema>;
 export type ImpactEdge = z.infer<typeof ImpactEdgeSchema>;
 export type SecurityFinding = z.infer<typeof SecurityFindingSchema>;
+export type DependencyStatus = z.infer<typeof DependencyStatusSchema>;
 export type DependencyVulnerability = z.infer<typeof DependencyVulnerabilitySchema>;
 export type GeminiImpactHypothesis = z.infer<typeof GeminiImpactHypothesisSchema>;
 export type GeminiRegressionTest = z.infer<typeof GeminiRegressionTestSchema>;
@@ -48,6 +51,7 @@ export type SelfCheckStatus = z.infer<typeof SelfCheckStatusSchema>;
 export type SelfCheckItem = z.infer<typeof SelfCheckItemSchema>;
 export type SelfCheckCriterionGroup = z.infer<typeof SelfCheckCriterionGroupSchema>;
 export type SelfCheckResponseData = z.infer<typeof SelfCheckResponseDataSchema>;
+export type StageDurations = z.infer<typeof StageDurationsSchema>;
 
 /**
  * Language-agnostic Common Code Representation (CCR) types for Phase 3/4 parsers.

@@ -1,9 +1,17 @@
-import { OsvClient, type OsvEcosystem, type OsvPackageQuery } from '@/integrations/osv/client';
-import type { CodeFileEntry, DependencyVulnerability } from '@/types/analysis';
+import {
+  getSharedOsvClient,
+  type OsvClient,
+  type OsvEcosystem,
+  type OsvPackageQuery,
+} from '@/integrations/osv/client';
+import type { CodeFileEntry, DependencyStatus, DependencyVulnerability } from '@/types/analysis';
 
 interface ExtractedManifestDep extends OsvPackageQuery {
   filePath: string;
 }
+
+export const MANIFEST_VERSION_BASIS =
+  'Declared manifest version ranges (lower-bound extraction from package.json, requirements.txt, go.mod, Cargo.toml), not resolved lockfile pins.';
 
 function normalizeSemverPin(rawVersion: string): string | null {
   const cleaned = rawVersion.trim().replace(/^[\^~>=<=\s]+/, '');
@@ -72,7 +80,9 @@ export function extractManifestDependencies(files: CodeFileEntry[]): {
     if (baseName === 'go.mod') {
       manifestsScanned.push(file.path);
       for (const line of file.content.split(/\r?\n/)) {
-        const match = line.trim().match(/^(?:require\s+)?([A-Za-z0-9./_-]+)\s+v([0-9]+\.[0-9]+\.[0-9]+[^\s]*)/);
+        const match = line
+          .trim()
+          .match(/^(?:require\s+)?([A-Za-z0-9./_-]+)\s+v([0-9]+\.[0-9]+\.[0-9]+[^\s]*)/);
         if (match?.[1] && match[2]) {
           addDep({
             filePath: file.path,
@@ -115,18 +125,25 @@ export function extractManifestDependencies(files: CodeFileEntry[]): {
 }
 
 export interface DependencyAnalysisResult {
+  status: DependencyStatus;
+  versionBasis: string;
   manifestsScanned: string[];
   vulnerabilities: DependencyVulnerability[];
-  degradedNote?: string;
+  warning?: string;
 }
 
 export async function analyzeDependencies(
   files: CodeFileEntry[],
-  osvClient: Pick<OsvClient, 'queryBatch'> = new OsvClient(),
+  osvClient: Pick<OsvClient, 'queryBatch'> = getSharedOsvClient(),
 ): Promise<DependencyAnalysisResult> {
   const { manifestsScanned, dependencies } = extractManifestDependencies(files);
   if (dependencies.length === 0) {
-    return { manifestsScanned, vulnerabilities: [] };
+    return {
+      status: 'complete',
+      versionBasis: MANIFEST_VERSION_BASIS,
+      manifestsScanned,
+      vulnerabilities: [],
+    };
   }
 
   try {
@@ -144,6 +161,7 @@ export async function analyzeDependencies(
           ecosystem: sourceDep.ecosystem,
           version: sourceDep.version,
           osvId: vuln.id,
+          aliases: vuln.aliases,
           severity: vuln.severity ?? 'unknown',
           summary: vuln.summary,
           fixedVersions: vuln.fixedVersions,
@@ -152,15 +170,24 @@ export async function analyzeDependencies(
       }
     });
 
-    return { manifestsScanned, vulnerabilities };
+    const status: DependencyStatus = batch.degraded ? 'partial' : batch.status;
+    return {
+      status,
+      versionBasis: MANIFEST_VERSION_BASIS,
+      manifestsScanned,
+      vulnerabilities,
+      warning: batch.warning,
+    };
   } catch (error) {
     return {
+      status: 'unavailable',
+      versionBasis: MANIFEST_VERSION_BASIS,
       manifestsScanned,
       vulnerabilities: [],
-      degradedNote:
+      warning:
         error instanceof Error
-          ? `OSV.dev lookup unavailable (${error.message}); dependency CVE checks degraded.`
-          : 'OSV.dev lookup unavailable; dependency CVE checks degraded.',
+          ? `OSV.dev lookup unavailable (${error.message}); dependency CVE checks could not be completed.`
+          : 'OSV.dev lookup unavailable; dependency CVE checks could not be completed.',
     };
   }
 }

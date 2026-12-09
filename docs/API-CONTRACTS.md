@@ -13,7 +13,19 @@ All API routes live under `src/app/api/`, validate inputs and outputs with **one
   "data": { ... },
   "meta": {
     "requestId": "req_01J...",
-    "durationMs": 420
+    "durationMs": 420,
+    "stageDurationsMs": {
+      "languageDetectionMs": 1.2,
+      "parsingMs": 18.4,
+      "codeIntelligenceMs": 2.1,
+      "diffAnalysisMs": 1.5,
+      "impactAnalysisMs": 0.9,
+      "securityAnalysisMs": 1.1,
+      "dependencyAnalysisMs": 290.0,
+      "geminiReasoningMs": 0.1,
+      "evidenceValidationMs": 0.4,
+      "reportGenerationMs": 0.6
+    }
   }
 }
 ```
@@ -148,6 +160,7 @@ Analyzes uploaded old & new code versions (including optional dual-snippet compa
       "headline": "...",
       "overallRiskLevel": "high",
       "riskScore": 74,
+      "scoreCaveats": [],
       "summaryText": "...",
       "aiStatus": "completed"
     },
@@ -224,6 +237,8 @@ Analyzes uploaded old & new code versions (including optional dual-snippet compa
       ]
     },
     "dependencies": {
+      "status": "complete",
+      "versionBasis": "Declared manifest version ranges (lower-bound extraction from package.json, requirements.txt, go.mod, Cargo.toml), not resolved lockfile pins.",
       "manifestsScanned": ["package.json"],
       "vulnerabilities": [
         {
@@ -231,6 +246,7 @@ Analyzes uploaded old & new code versions (including optional dual-snippet compa
           "ecosystem": "npm",
           "version": "4.17.20",
           "osvId": "GHSA-35jh-r3h4-6jhm",
+          "aliases": ["CVE-2021-23337"],
           "severity": "high",
           "summary": "Command Injection in lodash",
           "fixedVersions": ["4.17.21"],
@@ -259,7 +275,11 @@ Analyzes uploaded old & new code versions (including optional dual-snippet compa
     },
     "confidenceAndLimitations": {
       "overallConfidence": "high",
-      "notes": [],
+      "informationalNotes": [
+        "Checked 1 manifest(s) (package.json) against OSV.dev.",
+        "Note: package-lock.json and pyproject.toml are not yet supported for dependency extraction."
+      ],
+      "limitations": [],
       "unverifiedFindingsRejected": 0
     },
     "recommendedActions": []

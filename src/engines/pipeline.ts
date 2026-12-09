@@ -9,14 +9,18 @@ import { generateEngineeringReport } from '@/engines/report-generator';
 import { runStaticSecurityRules } from '@/engines/security-analysis/rules';
 import { scanAndRedactSecrets } from '@/engines/security-analysis/secrets';
 import { GeminiClient, type GeminiReasoningResult } from '@/integrations/gemini/client';
-import { OsvClient } from '@/integrations/osv/client';
+import { getSharedOsvClient, type OsvClient } from '@/integrations/osv/client';
 import { CodeSnapshotPairSchema } from '@/lib/validation';
-import type { CodeSnapshotPair, EngineeringImpactReport } from '@/types/analysis';
+import type { CodeSnapshotPair, EngineeringImpactReport, StageDurations } from '@/types/analysis';
 
 export interface PipelineDependencies {
   geminiClient?: Pick<GeminiClient, 'generateImpactReasoning'>;
   osvClient?: Pick<OsvClient, 'queryBatch'>;
   includeAiExplanation?: boolean;
+}
+
+function roundMs(startMs: number): number {
+  return Number((performance.now() - startMs).toFixed(2));
 }
 
 /**
@@ -28,37 +32,58 @@ export async function analyzeCodeSnapshotPair(
   rawSnapshot: CodeSnapshotPair,
   deps: PipelineDependencies = {},
 ): Promise<EngineeringImpactReport> {
+  const totalStart = performance.now();
   const snapshot = CodeSnapshotPairSchema.parse(rawSnapshot);
   const includeAi = deps.includeAiExplanation ?? true;
 
   // 1. Language Detection
+  const tLang = performance.now();
   const beforeLangs = summarizeProjectLanguages(snapshot.beforeFiles);
   const afterLangs = summarizeProjectLanguages(snapshot.afterFiles);
+  const languageDetectionMs = roundMs(tLang);
 
   // 2. Parser Manager (AST / Structural / Lexical, never executing uploaded code)
+  const tParse = performance.now();
   const parserManager = new ParserManager();
   const beforeParsed = parserManager.parseProjectFiles(snapshot.beforeFiles, beforeLangs.perFile);
   const afterParsed = parserManager.parseProjectFiles(snapshot.afterFiles, afterLangs.perFile);
+  const parsingMs = roundMs(tParse);
 
   // 3. Code Intelligence Graph (CCR)
+  const tIntel = performance.now();
   const afterGraph = buildCodeIntelligenceGraph(afterParsed);
+  const codeIntelligenceMs = roundMs(tIntel);
 
   // 4. Diff Analyzer
-  const diff = analyzeSnapshotDiff(snapshot.beforeFiles, snapshot.afterFiles, beforeParsed, afterParsed);
+  const tDiff = performance.now();
+  const diff = analyzeSnapshotDiff(
+    snapshot.beforeFiles,
+    snapshot.afterFiles,
+    beforeParsed,
+    afterParsed,
+  );
+  const diffAnalysisMs = roundMs(tDiff);
 
   // 5. Change Impact Analyzer
+  const tImpact = performance.now();
   const impact = analyzeChangeImpact(diff, afterGraph);
+  const impactAnalysisMs = roundMs(tImpact);
 
   // 6. Security Analyzer: Secret Scanning & Redaction MUST happen before any AI prompt
+  const tSec = performance.now();
   const secretScan = scanAndRedactSecrets(snapshot.afterFiles);
   const ruleFindings = runStaticSecurityRules(secretScan.redactedFiles, afterLangs.perFile);
   const allSecurityFindings = [...secretScan.findings, ...ruleFindings];
+  const securityAnalysisMs = roundMs(tSec);
 
-  // 7. Dependency Vulnerability Lookup (OSV.dev)
-  const osvClient = deps.osvClient ?? new OsvClient();
+  // 7. Dependency Vulnerability Lookup (OSV.dev via shared warm-instance client by default)
+  const tDep = performance.now();
+  const osvClient = deps.osvClient ?? getSharedOsvClient();
   const dependencies = await analyzeDependencies(snapshot.afterFiles, osvClient);
+  const dependencyAnalysisMs = roundMs(tDep);
 
   // 8. Redacted Diff Excerpt & Gemini Reasoning
+  const tGem = performance.now();
   let geminiResult: GeminiReasoningResult = {
     status: 'unavailable',
     reason: includeAi
@@ -112,17 +137,33 @@ export async function analyzeCodeSnapshotPair(
       };
     }
   }
+  const geminiReasoningMs = roundMs(tGem);
 
   // 9. Evidence Validator
+  const tEv = performance.now();
   const evidence = validateReportEvidence(
     snapshot.afterFiles,
     afterGraph,
     allSecurityFindings,
     geminiResult,
   );
+  const evidenceValidationMs = roundMs(tEv);
 
   // 10. Engineering Report Generator
-  return generateEngineeringReport({
+  const tRep = performance.now();
+  const preliminaryDurations: StageDurations = {
+    languageDetectionMs,
+    parsingMs,
+    codeIntelligenceMs,
+    diffAnalysisMs,
+    impactAnalysisMs,
+    securityAnalysisMs,
+    dependencyAnalysisMs,
+    geminiReasoningMs,
+    evidenceValidationMs,
+    reportGenerationMs: 0,
+  };
+  const report = generateEngineeringReport({
     snapshot,
     languageSummary: afterLangs.summary,
     afterParsed,
@@ -132,5 +173,21 @@ export async function analyzeCodeSnapshotPair(
     dependencies,
     gemini: geminiResult,
     evidence,
+    meta: {
+      totalMs: roundMs(totalStart),
+      stageDurationsMs: preliminaryDurations,
+    },
   });
+  const reportGenerationMs = roundMs(tRep);
+  const totalMs = roundMs(totalStart);
+
+  report.meta = {
+    totalMs,
+    stageDurationsMs: {
+      ...preliminaryDurations,
+      reportGenerationMs,
+    },
+  };
+
+  return report;
 }

@@ -38,7 +38,10 @@ function toMarkdownReport(report: EngineeringImpactReport): string {
     '## Confidence & Limitations',
     `- Overall Confidence: ${report.confidenceAndLimitations.overallConfidence}`,
     `- Unverified AI Findings Rejected: ${report.confidenceAndLimitations.unverifiedFindingsRejected}`,
-    ...report.confidenceAndLimitations.notes.map((n) => `- ${n}`),
+    ...report.confidenceAndLimitations.limitations.map((n) => `- ${n}`),
+    '',
+    '## Informational Notes',
+    ...report.confidenceAndLimitations.informationalNotes.map((n) => `- ${n}`),
   ].join('\n');
 }
 
@@ -122,9 +125,19 @@ export function EngineeringReportPanel({ report }: { report: EngineeringImpactRe
                 {report.confidenceAndLimitations.unverifiedFindingsRejected}
               </strong>
             </p>
+            {report.executiveSummary.scoreCaveats.length > 0 && (
+              <ul className="mt-2 space-y-1 text-xs text-amber-200">
+                {report.executiveSummary.scoreCaveats.map((caveat, i) => (
+                  <li key={i} className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                    <span>{caveat}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <ul className="mt-2 space-y-1 text-xs text-slate-300">
-              {report.confidenceAndLimitations.notes.length > 0 ? (
-                report.confidenceAndLimitations.notes.slice(0, 6).map((note, i) => (
+              {report.confidenceAndLimitations.limitations.length > 0 ? (
+                report.confidenceAndLimitations.limitations.slice(0, 6).map((note, i) => (
                   <li key={i} className="flex items-start gap-2">
                     <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
                     <span>{note}</span>
@@ -134,6 +147,13 @@ export function EngineeringReportPanel({ report }: { report: EngineeringImpactRe
                 <li>No analysis limitations recorded.</li>
               )}
             </ul>
+            {report.confidenceAndLimitations.informationalNotes.length > 0 && (
+              <ul className="mt-2 space-y-1 border-t border-slate-800 pt-2 text-[11px] text-slate-400">
+                {report.confidenceAndLimitations.informationalNotes.map((info, i) => (
+                  <li key={i}>{info}</li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       </Card>

@@ -156,6 +156,7 @@ describe('Phase 9 UI & Accessibility Suite', () => {
               headline: '1 changed file',
               overallRiskLevel: 'high',
               riskScore: 65,
+              scoreCaveats: [],
               summaryText: 'Summary text',
               aiStatus: 'completed',
             },
@@ -163,7 +164,12 @@ describe('Phase 9 UI & Accessibility Suite', () => {
             diff: { files: [] },
             impact: { nodes: [], edges: [], affectedModulesCount: 1 },
             security: { secretsRedactedCount: 1, findings: [] },
-            dependencies: { manifestsScanned: ['package.json'], vulnerabilities: [] },
+            dependencies: {
+              status: 'complete',
+              versionBasis: 'Declared manifest ranges',
+              manifestsScanned: ['package.json'],
+              vulnerabilities: [],
+            },
             aiReasoning: {
               status: 'completed',
               changeExplanation: 'Summary text',
@@ -183,7 +189,8 @@ describe('Phase 9 UI & Accessibility Suite', () => {
             },
             confidenceAndLimitations: {
               overallConfidence: 'high',
-              notes: [],
+              informationalNotes: ['Checked 1 manifest(s)'],
+              limitations: [],
               unverifiedFindingsRejected: 0,
             },
             recommendedActions: ['Rotate key'],

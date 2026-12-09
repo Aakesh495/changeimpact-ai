@@ -34,9 +34,9 @@
 ### C. OSV.dev API
 - **Official Endpoints Used:**
   - `POST https://api.osv.dev/v1/querybatch` (up to `1,000` queries/request; returns `{ id, modified }` stubs)
-  - `GET https://api.osv.dev/v1/vulns/{id}` (fetches severity, summary, `fixed` versions, and references)
+  - `GET https://api.osv.dev/v1/vulns/{id}` (fetches severity, aliases, summary, `affected` `ECOSYSTEM`/`SEMVER` fixed versions, and references)
 - **Restrictions:** No authentication required; `32 MiB` response limit over HTTP/1.1.
-- **Safety & Efficiency Controls Implemented:** Best-effort per-instance in-memory 5-minute TTL cache (not shared across serverless cold starts/instances), bounded detail lookups (`maxDetailLookups = 15`), `8s` request timeout, and URL protocol filtering (`http:`/`https:` only) on external advisory references.
+- **Safety & Efficiency Controls Implemented:** Module-level lazily created shared `OsvClient` with best-effort per-instance in-memory 5-minute TTL cache (survives across requests on a warm instance; serverless instances do not share memory), parallel detail lookups capped at concurrency `5` (`maxDetailLookups = 25`), `5000ms` total OSV step time budget covering both headers and response body reads (`response.json()`), alias deduplication (`aliases` list), package/range-filtered `fixedVersions` (no git commit hashes), and URL protocol filtering (`http:`/`https:` only) on external advisory references. Supported manifests: `package.json`, `requirements.txt`, `go.mod`, `Cargo.toml` (`package-lock.json` and `pyproject.toml` are not yet supported).
 
 ### D. Other Architectural Dependencies (Not External Runtime APIs)
 - **Vercel:** Deployment platform configured during Phase 11 (requires setting `GEMINI_API_KEY` and optional `GITHUB_TOKEN` in Vercel Project Environment Variables).

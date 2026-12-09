@@ -291,7 +291,7 @@ export const LANGUAGE_CAPABILITY_REGISTRY: readonly LanguageCapabilities[] = [
     testRecommendations: false,
     parserBackend: 'manifest-osv-extractor',
     limitations: [
-      'Supported manifests (package.json, package-lock.json, requirements.txt, pyproject.toml, go.mod, Cargo.toml) are checked against OSV.dev; other config files receive diff and secret scanning only.',
+      'Supported manifests (package.json, requirements.txt, go.mod, Cargo.toml) are checked against OSV.dev using declared version ranges; package-lock.json and pyproject.toml are not yet supported. Other config files receive diff and secret scanning only.',
     ],
   },
   {

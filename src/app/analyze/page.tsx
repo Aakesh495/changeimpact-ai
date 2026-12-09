@@ -179,6 +179,9 @@ export default function AnalyzePage() {
           <SecurityAndDependenciesPanel
             secretsRedactedCount={currentReport.security.secretsRedactedCount}
             findings={currentReport.security.findings}
+            dependencyStatus={currentReport.dependencies.status}
+            dependencyVersionBasis={currentReport.dependencies.versionBasis}
+            dependencyWarning={currentReport.dependencies.warning}
             manifestsScanned={currentReport.dependencies.manifestsScanned}
             vulnerabilities={currentReport.dependencies.vulnerabilities}
           />

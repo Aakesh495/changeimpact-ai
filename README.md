@@ -11,7 +11,7 @@ ChangeImpact AI is a modular-monolith developer intelligence platform built with
 
 - **Universal Language Capability Registry:** Transparent per-language tiers (`deep_ast`, `partial_structural`, `lexical`, `unsupported`) computed per file at runtime.
 - **Unified Analysis Pipeline:** File uploads, public GitHub PRs, controlled demos, and optional dual-snippet comparisons share one normalized `CodeSnapshotPair` pipeline.
-- **Security Intelligence:** Deterministic secret scanning and redaction before AI processing, static security rules, SSRF/path-traversal/zip-bomb defenses, and OSV.dev batch vulnerability lookups.
+- **Security Intelligence:** Deterministic secret scanning and redaction before AI processing, static security rules, SSRF/path-traversal/zip-bomb defenses, and OSV.dev batch vulnerability lookups (`package.json`, `requirements.txt`, `go.mod`, `Cargo.toml` using declared version ranges; `package-lock.json` and `pyproject.toml` are not yet supported).
 - **Evidence-Validated AI Reasoning:** Structured JSON explanations and regression test recommendations from Google Gemini (`@google/genai`), strictly validated against Zod schemas and actual repository symbols/paths.
 - **SelfCheck Verification Dashboard:** Reports genuine verification statuses (`passed`, `failed`, `not_checked`, `needs_attention`) from a build-time verification manifest and live environment checks.
 
@@ -69,7 +69,7 @@ npm run build      # Production Next.js build
 - **Secret Redaction:** Detected credentials are masked prior to constructing Gemini prompts.
 - **SSRF & Archive Protections:** Public GitHub PR URLs and PR file paths reject `.` / `..` segments, enforce `https://github.com`, disable redirects, and encode path segments; request bodies are capped at **4 MB** (for Vercel's 4.5 MB serverless default).
 - **Ephemeral In-Memory State:** Source code and sensitive reports are never automatically written to disk or `localStorage`.
-- **Best-Effort Serverless Limits:** In-memory rate limits and OSV TTL caches operate best-effort per warm serverless instance.
+- **Best-Effort Serverless Limits:** In-memory rate limits and the module-level shared `OsvClient` TTL cache survive across requests on a warm server instance but operate best-effort on serverless (separate instances do not share memory).
 
 ---
 

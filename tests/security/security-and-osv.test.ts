@@ -62,12 +62,14 @@ describe('Security Guards, Secret Redaction & Unified Pipeline', () => {
       {
         osvClient: {
           queryBatch: async () => ({
+            status: 'complete',
             results: [
               {
                 query: { ecosystem: 'npm', name: 'lodash', version: '4.17.20' },
                 vulnerabilities: [
                   {
                     id: 'GHSA-35jh-r3h4-6jhm',
+                    aliases: [],
                     severity: 'high',
                     summary: 'Command Injection in lodash',
                     fixedVersions: ['4.17.21'],
