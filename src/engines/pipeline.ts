@@ -8,15 +8,22 @@ import { ParserManager } from '@/engines/parsers/manager';
 import { generateEngineeringReport } from '@/engines/report-generator';
 import { runStaticSecurityRules } from '@/engines/security-analysis/rules';
 import { scanAndRedactSecrets } from '@/engines/security-analysis/secrets';
+import { generateDeterministicRegressionTests } from '@/engines/test-recommendations';
 import { GeminiClient, type GeminiReasoningResult } from '@/integrations/gemini/client';
 import { getSharedOsvClient, type OsvClient } from '@/integrations/osv/client';
 import { CodeSnapshotPairSchema } from '@/lib/validation';
-import type { CodeSnapshotPair, EngineeringImpactReport, StageDurations } from '@/types/analysis';
+import type {
+  CodeFileEntry,
+  CodeSnapshotPair,
+  EngineeringImpactReport,
+  StageDurations,
+} from '@/types/analysis';
 
 export interface PipelineDependencies {
   geminiClient?: Pick<GeminiClient, 'generateImpactReasoning'>;
   osvClient?: Pick<OsvClient, 'queryBatch'>;
   includeAiExplanation?: boolean;
+  contextFiles?: CodeFileEntry[];
 }
 
 function roundMs(startMs: number): number {
@@ -47,11 +54,18 @@ export async function analyzeCodeSnapshotPair(
   const parserManager = new ParserManager();
   const beforeParsed = parserManager.parseProjectFiles(snapshot.beforeFiles, beforeLangs.perFile);
   const afterParsed = parserManager.parseProjectFiles(snapshot.afterFiles, afterLangs.perFile);
+
+  const afterPathSet = new Set(snapshot.afterFiles.map((f) => f.path));
+  const uniqueContextFiles = (deps.contextFiles ?? []).filter((f) => !afterPathSet.has(f.path));
+  const contextLangs =
+    uniqueContextFiles.length > 0 ? summarizeProjectLanguages(uniqueContextFiles) : undefined;
+  const contextParsed =
+    contextLangs ? parserManager.parseProjectFiles(uniqueContextFiles, contextLangs.perFile) : [];
   const parsingMs = roundMs(tParse);
 
-  // 3. Code Intelligence Graph (CCR)
+  // 3. Code Intelligence Graph (CCR) — includes unchanged repo context files for downstream callers
   const tIntel = performance.now();
-  const afterGraph = buildCodeIntelligenceGraph(afterParsed);
+  const afterGraph = buildCodeIntelligenceGraph([...afterParsed, ...contextParsed]);
   const codeIntelligenceMs = roundMs(tIntel);
 
   // 4. Diff Analyzer
@@ -139,13 +153,20 @@ export async function analyzeCodeSnapshotPair(
   }
   const geminiReasoningMs = roundMs(tGem);
 
-  // 9. Evidence Validator
+  // 9. Deterministic Regression Tests + Evidence Validator
   const tEv = performance.now();
+  const deterministicTests = generateDeterministicRegressionTests({
+    diff,
+    impact,
+    securityFindings: allSecurityFindings,
+    dependencies,
+  });
   const evidence = validateReportEvidence(
-    snapshot.afterFiles,
+    [...snapshot.afterFiles, ...uniqueContextFiles],
     afterGraph,
     allSecurityFindings,
     geminiResult,
+    deterministicTests,
   );
   const evidenceValidationMs = roundMs(tEv);
 

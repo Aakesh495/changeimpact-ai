@@ -1,6 +1,7 @@
 import 'server-only';
 import { getServerEnv } from '@/lib/env';
 import { RESOURCE_LIMITS } from '@/lib/limits';
+import { shouldSkipRepoPath } from '@/lib/security/path';
 import {
   GitHubContentFileResponseSchema,
   GitHubErrorResponseSchema,
@@ -38,7 +39,12 @@ export interface GitHubPrFilePair {
   patch?: string;
   beforeContent?: string;
   afterContent?: string;
+  analysisMode?: 'full_content' | 'patch_fallback' | 'skipped';
   skippedReason?: string;
+}
+
+export interface FetchPullRequestOptions {
+  includeContextFiles?: boolean;
 }
 
 export interface GitHubRateLimitInfo {
@@ -64,8 +70,10 @@ export interface GitHubPrSnapshot {
     htmlUrl: string;
     totalChangedFiles: number;
     truncatedFilesCount: number;
+    patchFallbackCount?: number;
   };
   files: GitHubPrFilePair[];
+  contextFiles?: Array<{ path: string; content: string }>;
   rateLimit: GitHubRateLimitInfo;
 }
 
@@ -141,6 +149,106 @@ interface ContentCacheEntry {
 const GITHUB_API_ORIGIN = 'https://api.github.com';
 const GITHUB_API_VERSION = '2022-11-28';
 const OWNER_REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/;
+
+const MANIFEST_NAMES_PRIORITY = new Set([
+  'package.json',
+  'package-lock.json',
+  'requirements.txt',
+  'pyproject.toml',
+  'go.mod',
+  'cargo.toml',
+]);
+
+const CODE_EXTENSIONS_PRIORITY = new Set([
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.py',
+  '.pyw',
+  '.go',
+  '.rs',
+  '.java',
+  '.c',
+  '.h',
+  '.cpp',
+  '.cc',
+  '.hpp',
+  '.php',
+  '.cs',
+  '.kt',
+  '.kts',
+  '.swift',
+]);
+
+const DOC_STYLE_EXTENSIONS_PRIORITY = new Set(['.md', '.mdx', '.markdown', '.txt', '.rst', '.css', '.scss', '.sass', '.less']);
+
+function fileFetchPriority(filePath: string): number {
+  const lower = filePath.toLowerCase();
+  const base = lower.split('/').pop() ?? lower;
+  if (MANIFEST_NAMES_PRIORITY.has(base) || /^requirements[-_.].+\.txt$/.test(base)) {
+    return 0;
+  }
+  const dot = base.lastIndexOf('.');
+  const ext = dot >= 0 ? base.slice(dot) : '';
+  if (CODE_EXTENSIONS_PRIORITY.has(ext)) return 1;
+  if (DOC_STYLE_EXTENSIONS_PRIORITY.has(ext)) return 3;
+  return 2;
+}
+
+function reconstructPatchSnapshots(
+  patch: string,
+  status: GitHubPrFilePair['status'],
+): { beforeContent?: string; afterContent?: string } {
+  const beforeLines: string[] = [];
+  const afterLines: string[] = [];
+
+  for (const rawLine of patch.split(/\r?\n/)) {
+    if (rawLine.startsWith('@@') || rawLine.startsWith('\\ No newline at end of file')) {
+      continue;
+    }
+    if (rawLine.startsWith('-')) {
+      beforeLines.push(rawLine.slice(1));
+    } else if (rawLine.startsWith('+')) {
+      afterLines.push(rawLine.slice(1));
+    } else if (rawLine.startsWith(' ')) {
+      const line = rawLine.slice(1);
+      beforeLines.push(line);
+      afterLines.push(line);
+    }
+  }
+
+  return {
+    beforeContent: status !== 'added' && beforeLines.length > 0 ? beforeLines.join('\n') : undefined,
+    afterContent: status !== 'removed' && afterLines.length > 0 ? afterLines.join('\n') : undefined,
+  };
+}
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIdx = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIdx < items.length) {
+        const idx = nextIdx;
+        nextIdx += 1;
+        const item = items[idx];
+        if (item !== undefined) {
+          await worker(item);
+        }
+      }
+    }),
+  );
+}
 
 function sanitizeLogAndErrorText(raw: string, token?: string): string {
   let clean = raw;
@@ -729,10 +837,14 @@ export class GitHubClient {
     return { ...decoded, rateLimit };
   }
 
-  async fetchPullRequestSnapshot(prUrl: string): Promise<GitHubPrSnapshot> {
+  async fetchPullRequestSnapshot(
+    prUrl: string,
+    options?: FetchPullRequestOptions,
+  ): Promise<GitHubPrSnapshot> {
     const parsed = parsePublicGitHubPrUrl(prUrl);
     const activeToken = this.resolveActiveToken();
-    const prCacheKey = `${parsed.canonicalUrl}#maxFiles=${this.maxFiles}`;
+    const includeContext = Boolean(options?.includeContextFiles);
+    const prCacheKey = `${parsed.canonicalUrl}#maxFiles=${this.maxFiles}#ctx=${includeContext ? 1 : 0}`;
     const now = this.nowFn();
 
     if (this.prCacheTtlMs > 0) {
@@ -755,7 +867,12 @@ export class GitHubClient {
       return existingInFlight;
     }
 
-    const fetchPromise = this.executeFetchPullRequestSnapshot(parsed, prCacheKey);
+    const fetchPromise = this.executeFetchPullRequestSnapshot(
+      parsed,
+      prCacheKey,
+      Boolean(activeToken),
+      includeContext,
+    );
     this.inFlightSnapshots.set(prCacheKey, fetchPromise);
     try {
       return await fetchPromise;
@@ -764,11 +881,92 @@ export class GitHubClient {
     }
   }
 
+  private async fetchRepoContextCandidates(
+    owner: string,
+    repo: string,
+    headSha: string,
+    changedPaths: Set<string>,
+    deadlineMs: number,
+  ): Promise<Array<{ path: string; content: string }>> {
+    if (this.nowFn() >= deadlineMs - 2000) return [];
+    const changedCodeFiles = Array.from(changedPaths).filter((p) => fileFetchPriority(p) === 1);
+    if (changedCodeFiles.length === 0) return [];
+
+    try {
+      const { data } = await this.requestJson(
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(headSha)}?recursive=1`,
+      );
+      const rawTree = (data as { tree?: unknown })?.tree;
+      if (!Array.isArray(rawTree)) return [];
+
+      const changedDirs = new Set(
+        changedCodeFiles.map((p) => {
+          const idx = p.lastIndexOf('/');
+          return idx >= 0 ? p.slice(0, idx) : '';
+        }),
+      );
+      const changedRoots = new Set(changedCodeFiles.map((p) => p.split('/')[0] ?? p));
+
+      const scored: Array<{ path: string; score: number }> = [];
+      for (const entry of rawTree) {
+        if (!entry || typeof entry !== 'object') continue;
+        const item = entry as { path?: unknown; type?: unknown; size?: unknown };
+        if (item.type !== 'blob' || typeof item.path !== 'string') continue;
+        if (typeof item.size === 'number' && item.size > 100_000) continue;
+
+        let safePath: string;
+        try {
+          safePath = sanitizeRepoRelativePath(item.path);
+        } catch {
+          continue;
+        }
+        if (changedPaths.has(safePath) || shouldSkipRepoPath(safePath)) continue;
+        if (fileFetchPriority(safePath) !== 1) continue;
+
+        const dirIdx = safePath.lastIndexOf('/');
+        const dir = dirIdx >= 0 ? safePath.slice(0, dirIdx) : '';
+        const root = safePath.split('/')[0] ?? safePath;
+        let score = 0;
+        if (changedDirs.has(dir)) score += 4;
+        if (changedRoots.has(root)) score += 2;
+        if (/(?:^|\/)(?:index|main|app|server|routes?|handlers?|api|controller|service)\./i.test(safePath)) {
+          score += 3;
+        }
+        if (score > 0) {
+          scored.push({ path: safePath, score });
+        }
+      }
+
+      scored.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+      const targets = scored.slice(0, RESOURCE_LIMITS.GITHUB_MAX_CONTEXT_FILES);
+      const collected: Array<{ path: string; content: string }> = [];
+
+      await runWithConcurrency(targets, RESOURCE_LIMITS.GITHUB_CONTENT_CONCURRENCY, async (target) => {
+        if (this.nowFn() >= deadlineMs) return;
+        try {
+          const res = await this.fetchFileAtRef(owner, repo, target.path, headSha);
+          if (res.content !== undefined) {
+            collected.push({ path: target.path, content: res.content });
+          }
+        } catch {
+          // Optional repo context lookup must never block primary PR analysis
+        }
+      });
+
+      return collected;
+    } catch {
+      return [];
+    }
+  }
+
   private async executeFetchPullRequestSnapshot(
     parsed: ParsedGitHubPrUrl,
     prCacheKey: string,
+    isAuthenticated: boolean,
+    includeContext: boolean,
   ): Promise<GitHubPrSnapshot> {
     const basePath = `/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/pulls/${parsed.pullNumber}`;
+    const deadlineMs = this.nowFn() + RESOURCE_LIMITS.GITHUB_TOTAL_BUDGET_MS;
 
     const prRes = await this.requestJson(basePath);
     const prMetaParsed = GitHubPrMetadataResponseSchema.safeParse(prRes.data);
@@ -783,91 +981,191 @@ export class GitHubClient {
     }
     const prMeta = prMetaParsed.data;
 
-    const filesRes = await this.requestJson(`${basePath}/files?per_page=100`);
-    const allChangedParsed = GitHubPrFilesResponseSchema.safeParse(filesRes.data);
-    if (!allChangedParsed.success) {
-      throw new GitHubIntegrationError(
-        'GITHUB_INVALID_RESPONSE',
-        'GitHub PR files response failed validation.',
-        undefined,
-        false,
-        filesRes.rateLimit,
-      );
+    let latestRateLimit = prRes.rateLimit;
+    const validatedFiles: Array<{
+      filename: string;
+      status: GitHubPrFilePair['status'];
+      previousFilename?: string;
+      patch?: string;
+    }> = [];
+    const seenPaths = new Set<string>();
+
+    for (let page = 1; page <= RESOURCE_LIMITS.GITHUB_MAX_PR_PAGES; page += 1) {
+      const filesPath = page === 1 ? `${basePath}/files?per_page=100` : `${basePath}/files?per_page=100&page=${page}`;
+      const filesRes = await this.requestJson(filesPath);
+      latestRateLimit = filesRes.rateLimit;
+      const pageParsed = GitHubPrFilesResponseSchema.safeParse(filesRes.data);
+      if (!pageParsed.success) {
+        throw new GitHubIntegrationError(
+          'GITHUB_INVALID_RESPONSE',
+          'GitHub PR files response failed validation.',
+          undefined,
+          false,
+          filesRes.rateLimit,
+        );
+      }
+
+      for (const item of pageParsed.data) {
+        const safeName = sanitizeRepoRelativePath(item.filename);
+        if (seenPaths.has(safeName)) continue;
+        seenPaths.add(safeName);
+        const status: GitHubPrFilePair['status'] =
+          item.status === 'added' || item.status === 'removed' || item.status === 'renamed'
+            ? item.status
+            : 'modified';
+        validatedFiles.push({
+          filename: safeName,
+          status,
+          previousFilename: item.previous_filename ? sanitizeRepoRelativePath(item.previous_filename) : undefined,
+          patch: item.patch,
+        });
+      }
+
+      if (pageParsed.data.length < 100 || validatedFiles.length >= this.maxFiles) {
+        break;
+      }
     }
 
-    const validatedFiles = allChangedParsed.data.map((item) => {
-      const status: GitHubPrFilePair['status'] =
-        item.status === 'added' || item.status === 'removed' || item.status === 'renamed'
-          ? item.status
-          : 'modified';
-      return {
-        filename: sanitizeRepoRelativePath(item.filename),
-        status,
-        previousFilename: item.previous_filename ? sanitizeRepoRelativePath(item.previous_filename) : undefined,
-        patch: item.patch,
-      };
-    });
-
     const boundedFiles = validatedFiles.slice(0, this.maxFiles);
-    let latestRateLimit = filesRes.rateLimit;
+    const fullContentCap = isAuthenticated
+      ? Math.min(boundedFiles.length, RESOURCE_LIMITS.GITHUB_AUTH_CONTENT_FILES)
+      : Math.min(boundedFiles.length, RESOURCE_LIMITS.GITHUB_UNAUTH_CONTENT_FILES);
 
-    const files: GitHubPrFilePair[] = [];
-    for (const file of boundedFiles) {
+    const prioritizedIndices = boundedFiles
+      .map((f, idx) => ({ idx, priority: fileFetchPriority(f.filename) }))
+      .sort((a, b) => a.priority - b.priority || a.idx - b.idx)
+      .slice(0, fullContentCap)
+      .map((item) => item.idx);
+    const fullContentSet = new Set(prioritizedIndices);
+
+    const results: Array<GitHubPrFilePair | undefined> = new Array(boundedFiles.length);
+    let patchFallbackCount = 0;
+
+    // Fetch prioritized full file pairs concurrently within budget
+    await runWithConcurrency(prioritizedIndices, RESOURCE_LIMITS.GITHUB_CONTENT_CONCURRENCY, async (idx) => {
+      const file = boundedFiles[idx]!;
       let beforeContent: string | undefined;
       let afterContent: string | undefined;
       let skippedReason: string | undefined;
 
-      if (file.status !== 'added') {
-        const beforePath = file.status === 'renamed' && file.previousFilename ? file.previousFilename : file.filename;
-        try {
-          const res = await this.fetchFileAtRef(parsed.owner, parsed.repo, beforePath, prMeta.base.sha);
-          beforeContent = res.content;
-          if (res.rateLimit) latestRateLimit = res.rateLimit;
-          if (res.skippedReason) skippedReason = res.skippedReason;
-        } catch (err) {
-          if (
-            err instanceof GitHubIntegrationError &&
-            (err.code === 'GITHUB_RATE_LIMITED' ||
-              err.code === 'GITHUB_SECONDARY_RATE_LIMITED' ||
-              err.code === 'GITHUB_AUTH_ERROR' ||
-              err.code === 'GITHUB_FORBIDDEN')
-          ) {
-            throw err;
+      if (this.nowFn() < deadlineMs) {
+        if (file.status !== 'added') {
+          const beforePath =
+            file.status === 'renamed' && file.previousFilename ? file.previousFilename : file.filename;
+          try {
+            const res = await this.fetchFileAtRef(parsed.owner, parsed.repo, beforePath, prMeta.base.sha);
+            beforeContent = res.content;
+            if (res.rateLimit) latestRateLimit = res.rateLimit;
+            if (res.skippedReason) skippedReason = res.skippedReason;
+          } catch (err) {
+            if (
+              err instanceof GitHubIntegrationError &&
+              (err.code === 'GITHUB_RATE_LIMITED' ||
+                err.code === 'GITHUB_SECONDARY_RATE_LIMITED' ||
+                err.code === 'GITHUB_AUTH_ERROR' ||
+                err.code === 'GITHUB_FORBIDDEN')
+            ) {
+              throw err;
+            }
+            skippedReason = 'Could not retrieve base file content.';
           }
-          skippedReason = 'Could not retrieve base file content.';
+        }
+
+        if (file.status !== 'removed' && this.nowFn() < deadlineMs) {
+          try {
+            const res = await this.fetchFileAtRef(parsed.owner, parsed.repo, file.filename, prMeta.head.sha);
+            afterContent = res.content;
+            if (res.rateLimit) latestRateLimit = res.rateLimit;
+            if (res.skippedReason) skippedReason = res.skippedReason;
+          } catch (err) {
+            if (
+              err instanceof GitHubIntegrationError &&
+              (err.code === 'GITHUB_RATE_LIMITED' ||
+                err.code === 'GITHUB_SECONDARY_RATE_LIMITED' ||
+                err.code === 'GITHUB_AUTH_ERROR' ||
+                err.code === 'GITHUB_FORBIDDEN')
+            ) {
+              throw err;
+            }
+            skippedReason = skippedReason ?? 'Could not retrieve head file content.';
+          }
         }
       }
 
-      if (file.status !== 'removed') {
-        try {
-          const res = await this.fetchFileAtRef(parsed.owner, parsed.repo, file.filename, prMeta.head.sha);
-          afterContent = res.content;
-          if (res.rateLimit) latestRateLimit = res.rateLimit;
-          if (res.skippedReason) skippedReason = res.skippedReason;
-        } catch (err) {
-          if (
-            err instanceof GitHubIntegrationError &&
-            (err.code === 'GITHUB_RATE_LIMITED' ||
-              err.code === 'GITHUB_SECONDARY_RATE_LIMITED' ||
-              err.code === 'GITHUB_AUTH_ERROR' ||
-              err.code === 'GITHUB_FORBIDDEN')
-          ) {
-            throw err;
-          }
-          skippedReason = skippedReason ?? 'Could not retrieve head file content.';
-        }
+      if (
+        beforeContent === undefined &&
+        afterContent === undefined &&
+        file.patch
+      ) {
+        const reconstructed = reconstructPatchSnapshots(file.patch, file.status);
+        beforeContent = reconstructed.beforeContent;
+        afterContent = reconstructed.afterContent;
+        patchFallbackCount += 1;
+        results[idx] = {
+          path: file.filename,
+          status: file.status,
+          previousPath: file.previousFilename,
+          patch: file.patch,
+          beforeContent,
+          afterContent,
+          analysisMode: 'patch_fallback',
+          skippedReason,
+        };
+        return;
       }
 
-      files.push({
+      results[idx] = {
         path: file.filename,
         status: file.status,
         previousPath: file.previousFilename,
         patch: file.patch,
         beforeContent,
         afterContent,
+        analysisMode: beforeContent !== undefined || afterContent !== undefined ? 'full_content' : 'skipped',
         skippedReason,
-      });
+      };
+    });
+
+    // Apply unified patch fallback to remaining files so zero PR files are silently omitted
+    for (let idx = 0; idx < boundedFiles.length; idx += 1) {
+      if (fullContentSet.has(idx) && results[idx]) continue;
+      const file = boundedFiles[idx]!;
+      if (file.patch) {
+        const reconstructed = reconstructPatchSnapshots(file.patch, file.status);
+        patchFallbackCount += 1;
+        results[idx] = {
+          path: file.filename,
+          status: file.status,
+          previousPath: file.previousFilename,
+          patch: file.patch,
+          beforeContent: reconstructed.beforeContent,
+          afterContent: reconstructed.afterContent,
+          analysisMode: 'patch_fallback',
+          skippedReason:
+            'Analyzed from PR unified diff patch (beyond bounded full-contents cap or time budget).',
+        };
+      } else {
+        results[idx] = {
+          path: file.filename,
+          status: file.status,
+          previousPath: file.previousFilename,
+          analysisMode: 'skipped',
+          skippedReason: 'No unified diff patch returned by GitHub (binary or empty change).',
+        };
+      }
     }
+
+    const files = results.filter((f): f is GitHubPrFilePair => Boolean(f));
+    const contextFiles =
+      includeContext && isAuthenticated && boundedFiles.length <= 35
+        ? await this.fetchRepoContextCandidates(
+            parsed.owner,
+            parsed.repo,
+            prMeta.head.sha,
+            new Set(boundedFiles.map((f) => f.filename)),
+            deadlineMs,
+          )
+        : undefined;
 
     const snapshot: GitHubPrSnapshot = {
       metadata: {
@@ -881,8 +1179,10 @@ export class GitHubClient {
         htmlUrl: prMeta.html_url || parsed.canonicalUrl,
         totalChangedFiles: validatedFiles.length,
         truncatedFilesCount: Math.max(0, validatedFiles.length - boundedFiles.length),
+        patchFallbackCount,
       },
       files,
+      ...(contextFiles && contextFiles.length > 0 ? { contextFiles } : {}),
       rateLimit: {
         ...latestRateLimit,
         cached: false,

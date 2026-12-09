@@ -287,4 +287,66 @@ describe('Phase 9 UI & Accessibility Suite', () => {
     });
     expect(fetchMock).toHaveBeenCalled();
   });
+
+  it('renders deterministic regression tests even when Gemini reasoning is unavailable', () => {
+    render(
+      <EngineeringReportPanel
+        report={{
+          reportId: 'rep_det',
+          sourceType: 'github_pr',
+          projectName: 'owner/repo#42',
+          generatedAt: new Date().toISOString(),
+          executiveSummary: {
+            headline: '1 changed file',
+            overallRiskLevel: 'medium',
+            riskScore: 30,
+            scoreCaveats: [],
+            summaryText: 'Deterministic summary.',
+            aiStatus: 'unavailable',
+          },
+          languages: { detected: [], limitations: [] },
+          diff: { files: [] },
+          impact: { nodes: [], edges: [], affectedModulesCount: 1 },
+          security: { secretsRedactedCount: 0, findings: [] },
+          dependencies: {
+            status: 'complete',
+            versionBasis: 'Declared manifest ranges',
+            manifestsScanned: [],
+            vulnerabilities: [],
+          },
+          aiReasoning: {
+            status: 'unavailable',
+            reason: 'Gemini unavailable.',
+            impactExplanations: [],
+            regressionTests: [
+              {
+                id: 'test_rec_1',
+                title: 'Test changed function verifySession in src/auth.ts',
+                targetFile: 'src/auth.ts',
+                targetSymbol: 'verifySession',
+                priority: 'high',
+                rationale: 'Verify auth session validation.',
+                executionStatus: 'recommended_not_executed',
+                verificationStatus: 'verified',
+              },
+            ],
+            improvements: [],
+          },
+          confidenceAndLimitations: {
+            overallConfidence: 'medium',
+            informationalNotes: [],
+            limitations: ['Gemini unavailable.'],
+            unverifiedFindingsRejected: 0,
+          },
+          recommendedActions: ['Run tests'],
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/AI: unavailable/i)).toBeInTheDocument();
+    expect(
+      screen.getByText('Test changed function verifySession in src/auth.ts'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Recommended · Not Executed/i).length).toBeGreaterThanOrEqual(1);
+  });
 });

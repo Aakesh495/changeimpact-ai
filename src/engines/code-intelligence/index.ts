@@ -21,32 +21,70 @@ function resolveImportPath(
   languageId: string,
   knownFiles: Set<string>,
 ): string | undefined {
-  // TypeScript / JavaScript relative or `@/` alias resolution
+  // TypeScript / JavaScript relative (including ESM .js->.ts) or `@/` alias resolution
   if (languageId === 'typescript' || languageId === 'javascript') {
-    let candidateBase: string | undefined;
+    const candidateBases: string[] = [];
     if (importSource.startsWith('.')) {
       const dir = path.posix.dirname(toPosixPath(fromFile));
-      candidateBase = path.posix.normalize(path.posix.join(dir, importSource));
+      const normalized = path.posix.normalize(path.posix.join(dir, importSource));
+      candidateBases.push(normalized);
+      const strippedEsm = normalized.replace(/\.(?:m?jsx?|cjs)$/, '');
+      if (strippedEsm !== normalized) {
+        candidateBases.push(strippedEsm);
+      }
     } else if (importSource.startsWith('@/')) {
-      candidateBase = `src/${importSource.slice(2)}`;
+      const sub = importSource.slice(2);
+      const cleanSub = sub.replace(/\.(?:m?jsx?|cjs)$/, '');
+      candidateBases.push(`src/${sub}`, sub);
+      if (cleanSub !== sub) {
+        candidateBases.push(`src/${cleanSub}`, cleanSub);
+      }
+      // Monorepo / nested src prefix match (e.g. apps/web/src/...)
+      const srcIdx = toPosixPath(fromFile).indexOf('/src/');
+      if (srcIdx > 0) {
+        const prefix = toPosixPath(fromFile).slice(0, srcIdx + 5);
+        candidateBases.push(`${prefix}${sub}`);
+        if (cleanSub !== sub) candidateBases.push(`${prefix}${cleanSub}`);
+      }
     }
-    if (!candidateBase) return undefined;
+    if (candidateBases.length === 0) return undefined;
 
     const extensions = ['', '.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs', '/index.ts', '/index.tsx', '/index.js'];
-    for (const ext of extensions) {
-      const candidate = `${candidateBase}${ext}`;
-      if (knownFiles.has(candidate)) {
-        return candidate;
+    for (const base of candidateBases) {
+      for (const ext of extensions) {
+        const candidate = `${base}${ext}`;
+        if (knownFiles.has(candidate)) {
+          return candidate;
+        }
       }
     }
     return undefined;
   }
 
-  // Python dotted module resolution
+  // Python relative (`from .tax import x`, `from ..utils import y`) & dotted module resolution
   if (languageId === 'python') {
+    const relMatch = importSource.match(/^(\.+)(.*)$/);
+    if (relMatch) {
+      const dots = relMatch[1]!.length;
+      const rest = (relMatch[2] ?? '').replace(/\./g, '/');
+      let dir = path.posix.dirname(toPosixPath(fromFile));
+      for (let i = 1; i < dots; i += 1) {
+        dir = path.posix.dirname(dir);
+      }
+      const joined = rest ? path.posix.normalize(path.posix.join(dir, rest)) : dir;
+      for (const candidate of [`${joined}.py`, `${joined}/__init__.py`]) {
+        if (knownFiles.has(candidate)) return candidate;
+      }
+    }
+
     const dotted = importSource.replace(/^\.+/, '').replace(/\./g, '/');
     if (!dotted) return undefined;
-    for (const candidate of [`${dotted}.py`, `${dotted}/__init__.py`]) {
+    const candidates = [`${dotted}.py`, `${dotted}/__init__.py`];
+    const firstSegment = toPosixPath(fromFile).split('/')[0];
+    if (firstSegment && !dotted.startsWith(`${firstSegment}/`)) {
+      candidates.push(`${firstSegment}/${dotted}.py`, `${firstSegment}/${dotted}/__init__.py`);
+    }
+    for (const candidate of candidates) {
       if (knownFiles.has(candidate)) {
         return candidate;
       }
@@ -61,6 +99,7 @@ export function buildCodeIntelligenceGraph(parsedFiles: ParsedFile[]): CCRProjec
   const knownFiles = new Set<string>();
   const symbolsById = new Map<string, IndexedSymbol>();
   const symbolsByFileAndName = new Map<string, IndexedSymbol>();
+  const symbolsByFileAndLine = new Map<string, IndexedSymbol>();
   const reverseFileDependents = new Map<string, Set<string>>();
   const reverseSymbolCallers = new Map<string, Set<string>>();
   const edges: ImpactEdge[] = [];
@@ -73,6 +112,7 @@ export function buildCodeIntelligenceGraph(parsedFiles: ParsedFile[]): CCRProjec
       const indexed: IndexedSymbol = { ...sym, filePath: file.path };
       symbolsById.set(sym.id, indexed);
       symbolsByFileAndName.set(`${file.path}::${sym.name}`, indexed);
+      symbolsByFileAndLine.set(`${file.path}:${sym.startLine}`, indexed);
     }
   }
 
@@ -114,11 +154,18 @@ export function buildCodeIntelligenceGraph(parsedFiles: ParsedFile[]): CCRProjec
       let targetSymbol: IndexedSymbol | undefined;
       let confidence = 0.95;
 
-      // 1. Exact TypeChecker resolution via file:name:line signature
+      // 1. Exact TypeChecker resolution via file:name:line signature (line first for aliases/defaults)
       if (call.resolvedTargetId) {
-        const [tFile, tName] = call.resolvedTargetId.split(':');
-        if (tFile && tName) {
-          targetSymbol = symbolsByFileAndName.get(`${tFile}::${tName}`);
+        const lastColon = call.resolvedTargetId.lastIndexOf(':');
+        const secondLastColon =
+          lastColon > 0 ? call.resolvedTargetId.lastIndexOf(':', lastColon - 1) : -1;
+        if (lastColon > 0 && secondLastColon > 0) {
+          const tFile = call.resolvedTargetId.slice(0, secondLastColon);
+          const tName = call.resolvedTargetId.slice(secondLastColon + 1, lastColon);
+          const tLine = call.resolvedTargetId.slice(lastColon + 1);
+          targetSymbol =
+            symbolsByFileAndLine.get(`${tFile}:${tLine}`) ??
+            symbolsByFileAndName.get(`${tFile}::${tName}`);
         }
       }
 

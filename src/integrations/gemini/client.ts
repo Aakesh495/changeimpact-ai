@@ -73,6 +73,9 @@ export interface GeminiClientOptions {
   apiKey?: string;
   model?: string;
   timeoutMs?: number;
+  maxTransientRetries?: number;
+  retryDelayMs?: number;
+  sleepFn?: (ms: number) => Promise<void>;
   generateContentImpl?: GenerateContentFn;
   getModelImpl?: GetModelFn;
 }
@@ -142,6 +145,9 @@ export class GeminiClient {
   private readonly model?: string;
   private readonly rawModelProvided: boolean;
   private readonly timeoutMs: number;
+  private readonly maxTransientRetries: number;
+  private readonly retryDelayMs: number;
+  private readonly sleepFn: (ms: number) => Promise<void>;
   private readonly generateContentImpl?: GenerateContentFn;
   private readonly getModelImpl?: GetModelFn;
 
@@ -157,6 +163,9 @@ export class GeminiClient {
       trimmedModel.length > 0 && MODEL_NAME_REGEX.test(trimmedModel) ? trimmedModel : undefined;
 
     this.timeoutMs = options.timeoutMs ?? RESOURCE_LIMITS.GEMINI_TIMEOUT_MS;
+    this.maxTransientRetries = Math.max(0, options.maxTransientRetries ?? 1);
+    this.retryDelayMs = Math.max(0, options.retryDelayMs ?? 600);
+    this.sleepFn = options.sleepFn ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.generateContentImpl = options.generateContentImpl;
     this.getModelImpl = options.getModelImpl;
   }
@@ -223,6 +232,43 @@ export class GeminiClient {
         model: this.model,
         config: { abortSignal: controller.signal },
       });
+
+      // When running live SDK probe (not mocked getModelImpl), also confirm generateContent
+      // is not rejected by retired-model 404 or zero-quota gates.
+      if (!this.getModelImpl) {
+        const ai = new GoogleGenAI({ apiKey: this.apiKey });
+        const microProbe = this.generateContentImpl
+          ? await this.generateContentImpl({
+              model: this.model,
+              contents: 'Reply JSON {"ok":true}',
+              config: {
+                responseMimeType: 'application/json',
+                maxOutputTokens: 16,
+                temperature: 0,
+                abortSignal: controller.signal,
+              },
+            })
+          : await ai.models.generateContent({
+              model: this.model,
+              contents: 'Reply JSON {"ok":true}',
+              config: {
+                responseMimeType: 'application/json',
+                maxOutputTokens: 16,
+                temperature: 0,
+                abortSignal: controller.signal,
+              },
+            });
+        if (typeof microProbe.text !== 'string' || microProbe.text.trim().length === 0) {
+          return {
+            ok: false,
+            status: 'failed',
+            model: this.model,
+            message: `Gemini model (${this.model}) returned empty content during connectivity check.`,
+            checkedAt,
+          };
+        }
+      }
+
       return {
         ok: true,
         status: 'passed',
@@ -295,9 +341,6 @@ export class GeminiClient {
     }
 
     const { systemInstruction, userPrompt } = buildUntrustedCodePrompt(req);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-
     const invokeModel: GenerateContentFn =
       this.generateContentImpl ??
       (async (params) => {
@@ -307,41 +350,53 @@ export class GeminiClient {
       });
 
     let rawText: string | undefined;
-    try {
-      const response = await invokeModel({
-        model: this.model,
-        contents: userPrompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseJsonSchema: z.toJSONSchema(GeminiReasoningOutputSchema),
-          temperature: 0.2,
-          abortSignal: controller.signal,
-        },
-      });
-      rawText = response.text;
-    } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') {
-        throw new GeminiIntegrationError('GEMINI_TIMEOUT', `Gemini API timed out after ${this.timeoutMs}ms.`);
-      }
-      const status = extractHttpStatus(error);
-      if (status === 429) {
+    for (let attempt = 0; attempt <= this.maxTransientRetries; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const response = await invokeModel({
+          model: this.model,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseJsonSchema: z.toJSONSchema(GeminiReasoningOutputSchema),
+            temperature: 0.2,
+            abortSignal: controller.signal,
+          },
+        });
+        rawText = response.text;
+        break;
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          throw new GeminiIntegrationError('GEMINI_TIMEOUT', `Gemini API timed out after ${this.timeoutMs}ms.`);
+        }
+        const status = extractHttpStatus(error);
+        const isTransient = status === 500 || status === 502 || status === 503;
+        if (isTransient && attempt < this.maxTransientRetries) {
+          if (this.retryDelayMs > 0) {
+            await this.sleepFn(this.retryDelayMs);
+          }
+          continue;
+        }
+        if (status === 429) {
+          throw new GeminiIntegrationError(
+            'GEMINI_RATE_LIMITED',
+            'Gemini API quota or rate limit exceeded (HTTP 429).',
+            429,
+          );
+        }
+        // Never echo raw SDK error strings that could include request headers or keys
         throw new GeminiIntegrationError(
-          'GEMINI_RATE_LIMITED',
-          'Gemini API quota or rate limit exceeded (HTTP 429).',
-          429,
+          'GEMINI_HTTP_ERROR',
+          status
+            ? `Gemini API request failed with HTTP ${status}.`
+            : 'Failed to complete Gemini API request.',
+          status,
         );
+      } finally {
+        clearTimeout(timer);
       }
-      // Never echo raw SDK error strings that could include request headers or keys
-      throw new GeminiIntegrationError(
-        'GEMINI_HTTP_ERROR',
-        status
-          ? `Gemini API request failed with HTTP ${status}.`
-          : 'Failed to complete Gemini API request.',
-        status,
-      );
-    } finally {
-      clearTimeout(timer);
     }
 
     if (typeof rawText !== 'string' || rawText.trim().length === 0) {
@@ -349,8 +404,13 @@ export class GeminiClient {
     }
 
     let parsedJson: unknown;
+    const cleanedJson = rawText
+      .trim()
+      .replace(/^```(?:json)?\s*\r?\n?/i, '')
+      .replace(/\r?\n?```\s*$/i, '')
+      .trim();
     try {
-      parsedJson = JSON.parse(rawText);
+      parsedJson = JSON.parse(cleanedJson);
     } catch {
       throw new GeminiIntegrationError('GEMINI_INVALID_RESPONSE', 'Gemini output was not valid JSON.');
     }

@@ -155,7 +155,7 @@ export function GitHubPrLauncher({
           </CardTitle>
           <CardDescription>
             Read-only GitHub REST API integration with strict SSRF allowlisting (<code>https://github.com</code>{' '}
-            only, redirects disabled, capped at 15 changed files, SHA-cached &amp; retry-protected).
+            only, redirects disabled, paginated up to 200 changed files with unified-patch fallback, SHA-cached &amp; retry-protected).
           </CardDescription>
         </div>
         {authMode !== null && (

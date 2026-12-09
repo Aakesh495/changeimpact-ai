@@ -219,4 +219,42 @@ describe('GeminiClient', () => {
     expect(badRes.ok).toBe(false);
     expect(badRes.message).not.toContain(secretKey);
   });
+
+  it('retries once on transient HTTP 503 errors before succeeding', async () => {
+    let attempts = 0;
+    const retryClient = new GeminiClient({
+      apiKey: 'AIzaTestKey123',
+      model: 'gemini-3.5-flash-lite',
+      retryDelayMs: 0,
+      generateContentImpl: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          const err = new Error('Service temporarily unavailable') as Error & { status?: number };
+          err.status = 503;
+          throw err;
+        }
+        return {
+          text: JSON.stringify({
+            changeSummary: 'Recovered on retry.',
+            impactExplanations: [],
+            securityExplanation: 'None.',
+            regressionTests: [],
+            improvements: [],
+          }),
+        };
+      },
+    });
+
+    const res = await retryClient.generateImpactReasoning({
+      projectName: 'demo',
+      languagesSummary: 'TypeScript',
+      changedFilesSummary: 'src/a.ts',
+      impactGraphSummary: 'none',
+      securityFindingsSummary: 'none',
+      redactedDiffExcerpt: '+1',
+    });
+    expect(attempts).toBe(2);
+    expect(res.status).toBe('completed');
+    expect(res.output?.changeSummary).toBe('Recovered on retry.');
+  });
 });

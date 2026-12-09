@@ -111,4 +111,21 @@ describe('Language Detection Engine & Capability Registry', () => {
       expect(detectLanguage(manifest, '').languageId).toBe('manifest');
     }
   });
+
+  it('classifies markdown, CSS, markup, shell, and config files accurately without TS misclassification', () => {
+    const readmeWithTsSnippet = detectLanguage(
+      'README.md',
+      '# Guide\n```ts\nexport interface User { id: string }\nexport function greet(u: User): string { return u.id; }\n```',
+    );
+    expect(readmeWithTsSnippet.languageId).toBe('documentation');
+    expect(readmeWithTsSnippet.uncertain).toBe(false);
+    expect(readmeWithTsSnippet.confidence).toBeGreaterThanOrEqual(0.95);
+
+    expect(detectLanguage('src/styles/globals.css', 'body { color: #fff; }').languageId).toBe('stylesheet');
+    expect(detectLanguage('public/index.html', '<!doctype html><html></html>').languageId).toBe('markup');
+    expect(detectLanguage('scripts/deploy.sh', '#!/usr/bin/env bash\necho ok').languageId).toBe('shell');
+    expect(detectLanguage('tsconfig.json', '{"compilerOptions":{}}').languageId).toBe('config');
+    expect(detectLanguage('.gitignore', 'node_modules/\n.env.local').languageId).toBe('config');
+    expect(detectLanguage('.env.example', 'GEMINI_MODEL=').languageId).toBe('config');
+  });
 });

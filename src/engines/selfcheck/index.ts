@@ -192,9 +192,9 @@ function assembleSelfCheckReport(
     if (remaining === 0) {
       rateLimitStatus = 'failed';
       rateLimitDetails = `GitHub primary API quota exhausted (0/${observedRateLimit.limit}${resetText}).`;
-    } else if (remaining < 64) {
+    } else if (remaining < 90) {
       rateLimitStatus = 'needs_attention';
-      rateLimitDetails = `Low GitHub API quota remaining (${remaining}/${observedRateLimit.limit}${resetText}); at least 32 calls needed per PR.`;
+      rateLimitDetails = `Low GitHub API quota remaining (${remaining}/${observedRateLimit.limit}${resetText}); full authenticated PR analysis may require up to ~90 calls.`;
     } else {
       rateLimitStatus = 'passed';
       rateLimitDetails = `GitHub API quota ready (${remaining}/${observedRateLimit.limit} remaining${resetText}); retry backoff, caching & OSV 5s budget active.`;

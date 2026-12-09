@@ -14,6 +14,7 @@ import {
   DualSnippetLauncher,
   UploadLauncher,
 } from '@/components/upload/upload-launcher';
+import { RESOURCE_LIMITS } from '@/lib/limits';
 import type { EngineeringImpactReport } from '@/types/analysis';
 
 type ModeTab = 'upload' | 'github' | 'demo' | 'snippet';
@@ -62,8 +63,10 @@ export default function DashboardPage() {
         </Card>
         <Card>
           <p className="text-xs font-medium text-slate-400">GitHub PR File Cap</p>
-          <p className="mt-1 text-2xl font-bold text-sky-300">15 Files</p>
-          <p className="mt-1 text-xs text-slate-300">Read-only · SSRF protected</p>
+          <p className="mt-1 text-2xl font-bold text-sky-300">
+            {RESOURCE_LIMITS.GITHUB_MAX_FILES} Files
+          </p>
+          <p className="mt-1 text-xs text-slate-300">Paginated · Patch fallback</p>
         </Card>
         <Card>
           <p className="text-xs font-medium text-slate-400">Execution Policy</p>

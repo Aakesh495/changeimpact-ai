@@ -283,8 +283,7 @@ Analyzes uploaded old & new code versions (including optional dual-snippet compa
     "confidenceAndLimitations": {
       "overallConfidence": "high",
       "informationalNotes": [
-        "Checked 1 manifest(s) (package.json) against OSV.dev.",
-        "Note: package-lock.json and pyproject.toml are not yet supported for dependency extraction."
+        "Checked 1 manifest/lockfile(s) (package.json) against OSV.dev."
       ],
       "limitations": [],
       "unverifiedFindingsRejected": 0
@@ -311,8 +310,8 @@ Analyzes a public GitHub Pull Request using the exact same core pipeline.
 ### Validation Rules & Call Budget
 - Strict URL validation: `https:` only, exact host `github.com`, no credentials, path `/<owner>/<repo>/pull/<number>`, explicitly **rejects `.` and `..` segments** in owner/repo, and applies `encodeURIComponent` to all owner/repo/ref/file path segments.
 - PR file paths returned by GitHub (`filename`, `previous_filename`) undergo the same traversal validation (reject `.`, `..`, `\0`, leading `/`) and segment-wise `encodeURIComponent` encoding before `/contents/` requests.
-- Bounded to `maxFiles <= 15` changed files (max `512 KB` per file).
-- **API Call Budget (`2 + 2N` vs. `60 req/hr` unauthenticated):** 1 PR metadata call + 1 PR files call + up to 2 `/contents` calls per file (`N = 15` → up to `32` requests per PR). **`GITHUB_TOKEN` is required for reliable live demos** to avoid exhausting the `60 req/hr` unauthenticated IP quota.
+- Bounded up to `200` changed PR files (`GITHUB_MAX_PR_PAGES = 3`, `per_page=100`, max `512 KB` per file).
+- **Bounded Content Fetching & Patch Fallback:** Prioritizes manifests and source code files for full `/contents` retrieval (`40` files authenticated / `15` unauthenticated, concurrency `4`, `12s` budget); remaining PR files use GitHub's unified diff `patch` reconstruction so zero changed files are silently omitted. When authenticated on small PRs, up to `8` unchanged repository source files are fetched via `git/trees` to resolve downstream callers. **`GITHUB_TOKEN` is required for reliable live demos** vs. the `60 req/hr` unauthenticated IP quota.
 
 ### Response
 Same `EngineeringImpactReport` schema as `POST /api/analyze/upload` with `sourceType: "github_pr"` and additional `prMetadata` (`owner`, `repo`, `pullNumber`, `title`, `baseSha`, `headSha`).

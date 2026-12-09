@@ -4,9 +4,11 @@ import { RESOURCE_LIMITS } from '@/lib/limits';
 import { AppError, toSafeErrorPayload } from '@/lib/validation';
 
 describe('RESOURCE_LIMITS & Server Env Validation', () => {
-  it('enforces a 4 MB max request body cap (under Vercel 4.5 MB limit) and 15-file GitHub cap', () => {
+  it('enforces a 4 MB max request body cap (under Vercel 4.5 MB limit) and bounded GitHub caps', () => {
     expect(RESOURCE_LIMITS.MAX_REQUEST_BODY_BYTES).toBe(4 * 1024 * 1024);
-    expect(RESOURCE_LIMITS.GITHUB_MAX_FILES).toBe(15);
+    expect(RESOURCE_LIMITS.GITHUB_MAX_FILES).toBe(200);
+    expect(RESOURCE_LIMITS.GITHUB_UNAUTH_CONTENT_FILES).toBe(15);
+    expect(RESOURCE_LIMITS.GITHUB_AUTH_CONTENT_FILES).toBe(40);
   });
 
   it('requires both geminiKeyConfigured and geminiModelConfigured for geminiConfigured', () => {

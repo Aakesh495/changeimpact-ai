@@ -1,4 +1,4 @@
-import { getLanguageCapabilities } from '@/engines/language-detection/registry';
+import { getLanguageCapabilities, NON_CODE_LANGUAGE_IDS } from '@/engines/language-detection/registry';
 import type { CapabilityTier, CodeFileEntry } from '@/types/analysis';
 
 export interface LanguageDetectionResult {
@@ -54,6 +54,32 @@ const EXTENSION_MAP: Record<string, string> = {
   '.swift': 'swift',
   '.rb': 'ruby',
   '.dart': 'dart',
+  '.md': 'documentation',
+  '.mdx': 'documentation',
+  '.markdown': 'documentation',
+  '.txt': 'documentation',
+  '.rst': 'documentation',
+  '.css': 'stylesheet',
+  '.scss': 'stylesheet',
+  '.sass': 'stylesheet',
+  '.less': 'stylesheet',
+  '.html': 'markup',
+  '.htm': 'markup',
+  '.xml': 'markup',
+  '.svg': 'markup',
+  '.sh': 'shell',
+  '.bash': 'shell',
+  '.zsh': 'shell',
+  '.json': 'config',
+  '.jsonc': 'config',
+  '.yaml': 'config',
+  '.yml': 'config',
+  '.toml': 'config',
+  '.ini': 'config',
+  '.conf': 'config',
+  '.cfg': 'config',
+  '.env': 'config',
+  '.properties': 'config',
 };
 
 const SPECIAL_MANIFEST_NAMES = new Set([
@@ -66,6 +92,32 @@ const SPECIAL_MANIFEST_NAMES = new Set([
   'pubspec.yaml',
   'composer.json',
 ]);
+
+const SPECIAL_CONFIG_NAMES = new Set([
+  'dockerfile',
+  'makefile',
+  '.gitignore',
+  '.gitattributes',
+  '.dockerignore',
+  '.editorconfig',
+  '.eslintrc',
+  '.prettierrc',
+  '.npmrc',
+  '.nvmrc',
+  '.browserslistrc',
+  '.env',
+]);
+
+function isManifestFileName(baseName: string): boolean {
+  return (
+    SPECIAL_MANIFEST_NAMES.has(baseName) ||
+    /^requirements[-_.].+\.txt$/.test(baseName)
+  );
+}
+
+function isConfigFileName(baseName: string): boolean {
+  return SPECIAL_CONFIG_NAMES.has(baseName) || baseName.startsWith('.env.');
+}
 
 function getExtension(filePath: string): string {
   const base = filePath.split('/').pop() ?? filePath;
@@ -146,7 +198,7 @@ export function detectLanguage(filePath: string, content: string): LanguageDetec
   const ext = getExtension(filePath);
   const signals: string[] = [];
 
-  if (SPECIAL_MANIFEST_NAMES.has(baseName)) {
+  if (isManifestFileName(baseName)) {
     const cap = getLanguageCapabilities('manifest');
     return {
       languageId: 'manifest',
@@ -158,12 +210,24 @@ export function detectLanguage(filePath: string, content: string): LanguageDetec
     };
   }
 
+  if (isConfigFileName(baseName)) {
+    const cap = getLanguageCapabilities('config');
+    return {
+      languageId: 'config',
+      displayName: cap.displayName,
+      tier: cap.tier,
+      confidence: 0.95,
+      signals: [`config:${baseName}`],
+      uncertain: false,
+    };
+  }
+
   let languageId = EXTENSION_MAP[ext];
   let confidence = 0;
 
   if (languageId) {
     signals.push(`extension:${ext}`);
-    confidence = 0.88;
+    confidence = NON_CODE_LANGUAGE_IDS.has(languageId) ? 0.96 : 0.88;
 
     // Disambiguate .h between C and C++
     if (ext === '.h' && /\b(?:class\s+\w+|namespace\s+\w+|template\s*<|#include\s*<iostream>)\b/.test(header)) {
@@ -172,13 +236,16 @@ export function detectLanguage(filePath: string, content: string): LanguageDetec
       confidence = 0.9;
     }
 
-    const contentMatch = detectByContent(header);
-    if (contentMatch && contentMatch.languageId === languageId) {
-      signals.push(contentMatch.signal);
-      confidence = Math.min(0.99, Math.max(confidence, 0.96));
-    } else if (contentMatch && ext === '.js' && contentMatch.languageId === 'typescript') {
-      signals.push('mismatch:ts_syntax_in_js_ext');
-      confidence = 0.72;
+    // Never reinterpret documentation, stylesheets, configs, or markup as executable code from embedded snippets
+    if (!NON_CODE_LANGUAGE_IDS.has(languageId)) {
+      const contentMatch = detectByContent(header);
+      if (contentMatch && contentMatch.languageId === languageId) {
+        signals.push(contentMatch.signal);
+        confidence = Math.min(0.99, Math.max(confidence, 0.96));
+      } else if (contentMatch && ext === '.js' && contentMatch.languageId === 'typescript') {
+        signals.push('mismatch:ts_syntax_in_js_ext');
+        confidence = 0.72;
+      }
     }
   } else {
     const contentMatch = detectByContent(header);
@@ -252,9 +319,7 @@ export function summarizeProjectLanguages(
     }))
     .sort((a, b) => b.fileCount - a.fileCount);
 
-  const codeLanguages = languages.filter(
-    (l) => l.languageId !== 'manifest' && l.languageId !== 'unknown',
-  );
+  const codeLanguages = languages.filter((l) => !NON_CODE_LANGUAGE_IDS.has(l.languageId));
 
   return {
     perFile,

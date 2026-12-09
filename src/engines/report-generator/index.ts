@@ -3,6 +3,7 @@ import type { DiffAnalysisResult } from '@/engines/diff-analysis';
 import type { EvidenceValidationResult } from '@/engines/evidence-validation';
 import type { ImpactAnalysisResult } from '@/engines/impact-analysis';
 import type { ProjectLanguageSummary } from '@/engines/language-detection/detector';
+import { NON_CODE_LANGUAGE_IDS } from '@/engines/language-detection/registry';
 import type { GeminiReasoningResult } from '@/integrations/gemini/client';
 import type {
   CapabilityTier,
@@ -104,16 +105,24 @@ export function generateEngineeringReport(input: ReportAssemblyInput): Engineeri
   // Informational context (neutral facts, not degraded warnings)
   informationalNotes.push(
     input.dependencies.manifestsScanned.length > 0
-      ? `Checked ${input.dependencies.manifestsScanned.length} manifest(s) (${input.dependencies.manifestsScanned.join(', ')}) against OSV.dev.`
-      : 'No supported dependency manifests (package.json, requirements.txt, go.mod, Cargo.toml) were present in the modified snapshot.',
+      ? `Checked ${input.dependencies.manifestsScanned.length} manifest/lockfile(s) (${input.dependencies.manifestsScanned.join(', ')}) against OSV.dev.`
+      : 'No supported dependency manifests or lockfiles (package.json, package-lock.json, requirements.txt, pyproject.toml, go.mod, Cargo.toml) were present in the modified snapshot.',
   );
   informationalNotes.push(`Dependency version basis: ${input.dependencies.versionBasis}`);
-  informationalNotes.push(
-    'Note: package-lock.json and pyproject.toml are not yet supported for dependency extraction.',
-  );
 
   // Degraded-service & parser limitations
+  const nonCodeSummarized = new Set<string>();
   for (const pf of input.afterParsed) {
+    if (NON_CODE_LANGUAGE_IDS.has(pf.languageId) && pf.languageId !== 'unknown') {
+      if (!nonCodeSummarized.has(pf.languageId)) {
+        nonCodeSummarized.add(pf.languageId);
+        const firstLim = pf.limitations[0];
+        if (firstLim) {
+          informationalNotes.push(`${pf.languageId}: ${firstLim}`);
+        }
+      }
+      continue;
+    }
     for (const lim of pf.limitations) {
       limitations.add(`${pf.path}: ${lim}`);
     }
@@ -130,12 +139,16 @@ export function generateEngineeringReport(input: ReportAssemblyInput): Engineeri
     limitations.add(input.gemini.reason);
   }
 
-  const codeFileTiers = input.afterParsed
-    .filter((pf) => pf.languageId !== 'manifest')
+  const executableFileTiers = input.afterParsed
+    .filter((pf) => !NON_CODE_LANGUAGE_IDS.has(pf.languageId))
     .map((pf) => pf.capabilityTier);
+  const effectiveTiers =
+    executableFileTiers.length > 0
+      ? executableFileTiers
+      : input.afterParsed.map((pf) => pf.capabilityTier);
 
   const overallConfidence = deriveOverallConfidence({
-    fileTiers: codeFileTiers,
+    fileTiers: effectiveTiers,
     aiStatus: input.gemini.status,
     dependencyStatus: input.dependencies.status,
     hasUncertainFiles: input.languageSummary.uncertainFiles.length > 0,

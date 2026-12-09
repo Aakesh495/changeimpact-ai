@@ -4,6 +4,7 @@ import type {
   CodeFileEntry,
   EngineeringImpactReport,
   GeminiImpactHypothesis,
+  GeminiRegressionTest,
   SecurityFinding,
 } from '@/types/analysis';
 
@@ -19,6 +20,7 @@ export function validateReportEvidence(
   graph: CCRProject,
   rawSecurityFindings: SecurityFinding[],
   geminiResult: GeminiReasoningResult,
+  deterministicRegressionTests: GeminiRegressionTest[] = [],
 ): EvidenceValidationResult {
   const fileLineCounts = new Map<string, number>();
   for (const file of files) {
@@ -53,6 +55,34 @@ export function validateReportEvidence(
   // 2. Verify Gemini AI impact hypotheses and regression test targets
   const impactExplanations: GeminiImpactHypothesis[] = [];
   const regressionTests: EngineeringImpactReport['aiReasoning']['regressionTests'] = [];
+  const seenTests = new Set<string>();
+
+  const pushValidatedTest = (test: GeminiRegressionTest, requireSymbolCheck: boolean) => {
+    if (!fileLineCounts.has(test.targetFile)) {
+      if (requireSymbolCheck) {
+        unverifiedFindingsRejected += 1;
+      }
+      return;
+    }
+    const syms = symbolNamesByFile.get(test.targetFile);
+    const symbolVerified =
+      !test.targetSymbol || Boolean(syms && syms.has(test.targetSymbol));
+
+    const dedupeKey = `${test.targetFile}::${test.targetSymbol ?? ''}::${test.title.toLowerCase()}`;
+    if (seenTests.has(dedupeKey)) return;
+    seenTests.add(dedupeKey);
+
+    regressionTests.push({
+      id: `test_rec_${regressionTests.length + 1}`,
+      title: test.title,
+      targetFile: test.targetFile,
+      targetSymbol: test.targetSymbol,
+      priority: test.priority,
+      rationale: test.rationale,
+      executionStatus: 'recommended_not_executed',
+      verificationStatus: symbolVerified ? 'verified' : 'unverified',
+    });
+  };
 
   if (geminiResult.status === 'completed' && geminiResult.output) {
     for (const hyp of geminiResult.output.impactExplanations) {
@@ -70,26 +100,14 @@ export function validateReportEvidence(
       impactExplanations.push(hyp);
     }
 
-    geminiResult.output.regressionTests.forEach((test, idx) => {
-      if (!fileLineCounts.has(test.targetFile)) {
-        unverifiedFindingsRejected += 1;
-        return;
-      }
-      const syms = symbolNamesByFile.get(test.targetFile);
-      const symbolVerified =
-        !test.targetSymbol || Boolean(syms && syms.has(test.targetSymbol));
+    for (const test of geminiResult.output.regressionTests) {
+      pushValidatedTest(test, true);
+    }
+  }
 
-      regressionTests.push({
-        id: `test_rec_${idx + 1}`,
-        title: test.title,
-        targetFile: test.targetFile,
-        targetSymbol: test.targetSymbol,
-        priority: test.priority,
-        rationale: test.rationale,
-        executionStatus: 'recommended_not_executed',
-        verificationStatus: symbolVerified ? 'verified' : 'unverified',
-      });
-    });
+  // Always augment with deterministic grounded regression tests when available
+  for (const detTest of deterministicRegressionTests) {
+    pushValidatedTest(detTest, false);
   }
 
   return {

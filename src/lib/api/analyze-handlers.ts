@@ -234,7 +234,9 @@ export async function handleAnalyzeGithub(
 
     const parsed = AnalyzeGithubRequestSchema.parse(body);
     const client = deps?.githubClient ?? getSharedGitHubClient();
-    const prSnapshot = await client.fetchPullRequestSnapshot(parsed.prUrl);
+    const prSnapshot = await client.fetchPullRequestSnapshot(parsed.prUrl, {
+      includeContextFiles: true,
+    });
 
     const beforeFiles: CodeFileEntry[] = [];
     const afterFiles: CodeFileEntry[] = [];
@@ -255,12 +257,32 @@ export async function handleAnalyzeGithub(
         beforeFiles,
         afterFiles,
       },
-      { ...deps, includeAiExplanation: parsed.includeAiExplanation ?? true },
+      {
+        ...deps,
+        contextFiles: prSnapshot.contextFiles,
+        includeAiExplanation: parsed.includeAiExplanation ?? true,
+      },
     );
+
+    const patchFallbackFiles = prSnapshot.files.filter((f) => f.analysisMode === 'patch_fallback');
+    if (patchFallbackFiles.length > 0) {
+      report.confidenceAndLimitations.informationalNotes.unshift(
+        `${patchFallbackFiles.length} PR file(s) analyzed from unified diff patch hunks (${patchFallbackFiles
+          .slice(0, 5)
+          .map((f) => f.path)
+          .join(', ')}${patchFallbackFiles.length > 5 ? ', ...' : ''}).`,
+      );
+    }
+
+    if (prSnapshot.contextFiles && prSnapshot.contextFiles.length > 0) {
+      report.confidenceAndLimitations.informationalNotes.unshift(
+        `Fetched ${prSnapshot.contextFiles.length} unchanged repository source file(s) from PR head tree to resolve downstream reverse dependencies.`,
+      );
+    }
 
     if (prSnapshot.metadata.truncatedFilesCount > 0) {
       report.confidenceAndLimitations.limitations.unshift(
-        `GitHub PR modified ${prSnapshot.metadata.totalChangedFiles} files; bounded analysis to first ${prSnapshot.files.length} files (${prSnapshot.metadata.truncatedFilesCount} omitted).`,
+        `GitHub PR modified ${prSnapshot.metadata.totalChangedFiles} files; bounded analysis to ${prSnapshot.files.length} files (${prSnapshot.metadata.truncatedFilesCount} omitted beyond 200-file snapshot limit).`,
       );
     }
 

@@ -7,13 +7,13 @@ ChangeImpact AI is a modular-monolith developer intelligence platform built with
 
 ---
 
-## Core Capabilities (Phase 1 Foundation + Planned Pipeline)
+## Core Capabilities
 
-- **Universal Language Capability Registry:** Transparent per-language tiers (`deep_ast`, `partial_structural`, `lexical`, `unsupported`) computed per file at runtime.
-- **Unified Analysis Pipeline:** File uploads, public GitHub PRs, controlled demos, and optional dual-snippet comparisons share one normalized `CodeSnapshotPair` pipeline.
-- **Security Intelligence:** Deterministic secret scanning and redaction before AI processing, static security rules, SSRF/path-traversal/zip-bomb defenses, and OSV.dev batch vulnerability lookups (`package.json`, `requirements.txt`, `go.mod`, `Cargo.toml` using declared version ranges; `package-lock.json` and `pyproject.toml` are not yet supported).
-- **Evidence-Validated AI Reasoning:** Structured JSON explanations and regression test recommendations from Google Gemini (`@google/genai`), strictly validated against Zod schemas and actual repository symbols/paths.
-- **SelfCheck Verification Dashboard:** Reports genuine verification statuses (`passed`, `failed`, `not_checked`, `needs_attention`) from a build-time verification manifest and live environment checks.
+- **Universal Language Capability Registry:** Transparent per-language tiers (`deep_ast`, `partial_structural`, `lexical`, `unsupported`) computed per file at runtime, including clean non-code classification (`documentation`, `stylesheet`, `config`, `markup`, `shell`, `manifest`) so docs/styles never produce false TS syntax errors.
+- **Unified Analysis Pipeline:** File uploads, public GitHub PRs (paginated up to `200` changed files with unified-patch fallback and bounded reverse-dependency tree context), controlled demos, and dual-snippet comparisons share one normalized `CodeSnapshotPair` pipeline.
+- **Security Intelligence:** Deterministic secret scanning and redaction before AI processing, static security rules, SSRF/path-traversal/zip-bomb defenses, and OSV.dev batch vulnerability lookups across `package.json`, `package-lock.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, and `Cargo.toml`.
+- **Evidence-Validated AI Reasoning & Regression Tests:** Structured JSON explanations from Google Gemini (`@google/genai`) combined with grounded deterministic regression test recommendations (always generated even in deterministic fallback mode) and strict Zod + symbol/path validation.
+- **SelfCheck Verification Dashboard:** Reports genuine verification statuses (`passed`, `failed`, `not_checked`, `needs_attention`, `not_tested`) from a build-time verification manifest, live connectivity probes (`GET /api/selfcheck?verify=live`), and end-to-end readiness (`GET /api/selfcheck?verify=e2e`).
 
 -----
 
@@ -46,10 +46,10 @@ Configure these server-only variables in `.env.local` (see [`.env.example`](.env
 | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Required for live AI reasoning | Google AI Studio API key used server-side via `@google/genai`. When unset, ChangeImpact AI gracefully returns an `unavailable` AI status and completes deterministic static analysis only. |
 | `GEMINI_MODEL` | Required for live AI reasoning | Explicit Gemini model identifier (no hardcoded fallback). Verify current supported models on the official [Gemini API Models & Deprecations docs](https://ai.google.dev/gemini-api/docs/models). |
-| `GITHUB_TOKEN` | Required for reliable live PR demos | Read-only GitHub Personal Access Token (fine-grained PAT with `Metadata` / `Contents` / `Pull requests` read-only, or classic `public_repo`) raising REST API quota from 60 req/hr (unauthenticated IP pool) to 5,000 req/hr (`2 + 2N` calls per PR, up to 32 calls at `maxFiles = 15`). |
+| `GITHUB_TOKEN` | Required for reliable live PR demos | Read-only GitHub Personal Access Token (fine-grained PAT with `Metadata` / `Contents` / `Pull requests` read-only, or classic `public_repo`) raising REST API quota from 60 req/hr (unauthenticated IP pool) to 5,000 req/hr (supports up to 40 full `/contents` pairs + bounded repo context + patch fallback up to 200 changed files). |
 | `OSV_API_BASE_URL` | Optional | Defaults to `https://api.osv.dev` (must use `https://`). |
 
-After configuring `.env.local`, open `/selfcheck` and click **Verify Live Connectivity** (`GET /api/selfcheck?verify=live`) to run minimal server-side read-only probes (`models.get` for Gemini, `GET /rate_limit` for GitHub) without consuming inference tokens or core GitHub quota.
+After configuring `.env.local`, open `/selfcheck` and click **Verify Live Connectivity** (`GET /api/selfcheck?verify=live`) or **Run E2E Check** (`GET /api/selfcheck?verify=e2e`) to verify Gemini and GitHub REST API connectivity and grounded pipeline execution.
 
 ---
 

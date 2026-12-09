@@ -168,6 +168,11 @@ export class ProgressiveLanguageAdapter implements LanguageAdapter {
     'ruby',
     'dart',
     'manifest',
+    'documentation',
+    'stylesheet',
+    'config',
+    'markup',
+    'shell',
     'unknown',
   ] as const;
 

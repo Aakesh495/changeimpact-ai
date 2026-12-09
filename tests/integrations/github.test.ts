@@ -217,12 +217,14 @@ describe('GitHubClient', () => {
     });
   });
 
-  it('caps changed files to at most 15 even if a higher maxFiles option is passed', async () => {
+  it('prioritizes full /contents up to quota cap and reconstructs patch fallback without omitting files', async () => {
     const manyFiles = Array.from({ length: 20 }, (_, i) => ({
-      filename: `src/file-${i}.ts`,
+      filename: i === 18 ? 'package.json' : i < 16 ? `docs/note-${i}.md` : `src/file-${i}.ts`,
       status: 'added',
+      patch: `@@ -0,0 +1 @@\n+// file ${i}`,
     }));
 
+    const fetchedContentPaths: string[] = [];
     const mockFetch: typeof fetch = async (input) => {
       const url = String(input);
       if (url.endsWith('/pulls/9')) {
@@ -239,6 +241,7 @@ describe('GitHubClient', () => {
       if (url.endsWith('/pulls/9/files?per_page=100')) {
         return new Response(JSON.stringify(manyFiles), { status: 200 });
       }
+      fetchedContentPaths.push(url);
       return new Response(
         JSON.stringify({
           type: 'file',
@@ -250,11 +253,140 @@ describe('GitHubClient', () => {
       );
     };
 
-    const client = new GitHubClient({ fetchImpl: mockFetch, maxFiles: 40, token: '' });
+    const client = new GitHubClient({ fetchImpl: mockFetch, token: '' });
     const snapshot = await client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/9');
-    expect(snapshot.files).toHaveLength(15);
+    expect(snapshot.files).toHaveLength(20);
     expect(snapshot.metadata.totalChangedFiles).toBe(20);
-    expect(snapshot.metadata.truncatedFilesCount).toBe(5);
+    expect(snapshot.metadata.truncatedFilesCount).toBe(0);
+    expect(snapshot.metadata.patchFallbackCount).toBe(5);
+    // Unauthenticated cap fetched 15 /contents prioritized (manifest + code files first, not all docs)
+    expect(fetchedContentPaths).toHaveLength(15);
+    expect(fetchedContentPaths.some((u) => u.includes('package.json'))).toBe(true);
+    expect(fetchedContentPaths.some((u) => u.includes('src/file-16.ts'))).toBe(true);
+    expect(snapshot.files.find((f) => f.path === 'docs/note-15.md')?.analysisMode).toBe('patch_fallback');
+    expect(snapshot.files.find((f) => f.path === 'docs/note-15.md')?.afterContent).toContain('// file 15');
+  });
+
+  it('paginates PR files beyond 100 entries and fetches bounded repo context when requested', async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      filename: i === 0 ? 'src/core.ts' : `src/bulk-${i}.md`,
+      status: 'modified',
+      patch: `@@ -1 +1 @@\n-old\n+new ${i}`,
+    }));
+    const page2 = [
+      {
+        filename: 'src/extra-page-two.ts',
+        status: 'added',
+        patch: '@@ -0,0 +1 @@\n+export const pageTwo = true;',
+      },
+    ];
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/pulls/55')) {
+        return new Response(
+          JSON.stringify({
+            title: 'Large PR',
+            state: 'open',
+            base: { sha: '1111111' },
+            head: { sha: '2222222' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/pulls/55/files?per_page=100')) {
+        return new Response(JSON.stringify(page1), { status: 200 });
+      }
+      if (url.endsWith('/pulls/55/files?per_page=100&page=2')) {
+        return new Response(JSON.stringify(page2), { status: 200 });
+      }
+      if (url.endsWith('/git/trees/2222222?recursive=1')) {
+        return new Response(
+          JSON.stringify({
+            tree: [{ path: 'src/consumer.ts', type: 'blob', size: 120 }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          type: 'file',
+          size: 32,
+          encoding: 'base64',
+          content: Buffer.from('import { core } from "./core";\nexport function run() { return core(); }', 'utf8').toString('base64'),
+        }),
+        { status: 200 },
+      );
+    };
+
+    const client = new GitHubClient({ fetchImpl: mockFetch, token: 'ghp_test_token_12345' });
+    const paginated = await client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/55');
+    expect(paginated.metadata.totalChangedFiles).toBe(101);
+    expect(paginated.files).toHaveLength(101);
+    expect(paginated.files.some((f) => f.path === 'src/extra-page-two.ts')).toBe(true);
+    expect(paginated.files.find((f) => f.path === 'src/core.ts')?.analysisMode).toBe('full_content');
+    expect(paginated.files.some((f) => f.analysisMode === 'patch_fallback')).toBe(true);
+  });
+
+  it('fetches unchanged repo context files via git/trees for small authenticated PRs', async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/pulls/3')) {
+        return new Response(
+          JSON.stringify({
+            title: 'Single file auth edit',
+            state: 'open',
+            base: { sha: 'aaaaaaa1' },
+            head: { sha: 'bbbbbbb2' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/pulls/3/files?per_page=100')) {
+        return new Response(
+          JSON.stringify([
+            {
+              filename: 'src/auth.ts',
+              status: 'modified',
+              patch: '@@ -1 +1 @@\n-export const v=1;\n+export const v=2;',
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/git/trees/bbbbbbb2?recursive=1')) {
+        return new Response(
+          JSON.stringify({
+            tree: [
+              { path: 'src/auth.ts', type: 'blob', size: 100 },
+              { path: 'src/orders.ts', type: 'blob', size: 180 },
+              { path: 'node_modules/pkg/index.js', type: 'blob', size: 180 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          type: 'file',
+          size: 40,
+          encoding: 'base64',
+          content: Buffer.from(
+            url.includes('orders.ts')
+              ? 'import { verify } from "./auth"; export function order() { return verify(); }'
+              : 'export function verify() { return true; }',
+            'utf8',
+          ).toString('base64'),
+        }),
+        { status: 200 },
+      );
+    };
+
+    const client = new GitHubClient({ fetchImpl: mockFetch, token: 'ghp_test_token_12345' });
+    const snapshot = await client.fetchPullRequestSnapshot('https://github.com/acme/app/pull/3', {
+      includeContextFiles: true,
+    });
+    expect(snapshot.contextFiles?.map((c) => c.path)).toEqual(['src/orders.ts']);
   });
 
   it('surfaces HTTP 401 invalid or expired token errors clearly without retrying or leaking token', async () => {

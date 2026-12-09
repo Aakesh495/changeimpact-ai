@@ -118,7 +118,7 @@ interface QueryCacheEntry {
 }
 
 const MAX_QUERIES_PER_BATCH = 1000;
-const DEFAULT_MAX_DETAIL_LOOKUPS = 25;
+const DEFAULT_MAX_DETAIL_LOOKUPS = 40;
 const SEVERITY_RANK: Record<NonNullable<OsvVulnerabilitySummary['severity']>, number> = {
   critical: 4,
   high: 3,
