@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { Footer } from '@/components/layout/footer';
 import { Navbar } from '@/components/layout/navbar';
+import { AnalysisProvider } from '@/components/providers/analysis-provider';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -20,11 +21,13 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         >
           Skip to main content
         </a>
-        <Navbar />
-        <main id="main-content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
-          {children}
-        </main>
-        <Footer />
+        <AnalysisProvider>
+          <Navbar />
+          <main id="main-content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
+            {children}
+          </main>
+          <Footer />
+        </AnalysisProvider>
       </body>
     </html>
   );

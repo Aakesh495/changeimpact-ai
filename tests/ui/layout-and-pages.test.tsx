@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import HomePage from '@/app/page';
 import DashboardPage from '@/app/dashboard/page';
 import AnalyzePage from '@/app/analyze/page';
-import SelfCheckPage from '@/app/selfcheck/page';
-import { Navbar } from '@/components/layout/navbar';
+import { SelfCheckDashboard } from '@/components/selfcheck/selfcheck-dashboard';
 import { Footer } from '@/components/layout/footer';
+import { Navbar } from '@/components/layout/navbar';
+import { AnalysisProvider } from '@/components/providers/analysis-provider';
+import { EngineeringReportPanel } from '@/components/reports/engineering-report';
+import { ImpactGraphPanel } from '@/components/impact/impact-graph';
+import { SecurityAndDependenciesPanel } from '@/components/security/security-panel';
 
-describe('Phase 1 UI & Accessibility Baseline', () => {
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
+describe('Phase 9 UI & Accessibility Suite', () => {
   it('renders Navbar with primary navigation landmark and route links', () => {
     render(<Navbar />);
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
@@ -25,22 +33,168 @@ describe('Phase 1 UI & Accessibility Baseline', () => {
     expect(screen.getByText(/Zero uploaded code execution/i)).toBeInTheDocument();
   });
 
-  it('renders HomePage, DashboardPage, AnalyzePage, and SelfCheckPage with accessible headings', () => {
-    const { unmount } = render(<HomePage />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Any Language\. Any Codebase\./i);
-    expect(screen.getByRole('link', { name: /Analyze Your Code/i })).toHaveAttribute('href', '/dashboard');
-    unmount();
+  it('renders HomePage with hero, pipeline visualization, and language registry', () => {
+    render(<HomePage />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      /Any Language\. Any Codebase\./i,
+    );
+    expect(screen.getByRole('link', { name: /Analyze Your Code/i })).toHaveAttribute(
+      'href',
+      '/dashboard',
+    );
+    expect(screen.getByText(/Transparent Language Capability Registry/i)).toBeInTheDocument();
+    expect(screen.getByText('TypeScript')).toBeInTheDocument();
+    expect(screen.getByText('Python')).toBeInTheDocument();
+  });
 
-    const d = render(<DashboardPage />);
+  it('renders DashboardPage tabs with keyboard-navigable mode switching', () => {
+    render(
+      <AnalysisProvider>
+        <DashboardPage />
+      </AnalysisProvider>,
+    );
+
     expect(screen.getByRole('heading', { level: 1, name: /Analysis Dashboard/i })).toBeInTheDocument();
-    d.unmount();
+    const uploadTab = screen.getByRole('tab', { name: /Upload Files \/ Zip/i });
+    const githubTab = screen.getByRole('tab', { name: /GitHub Pull Request/i });
+    const snippetTab = screen.getByRole('tab', { name: /Dual-Snippet Mode/i });
 
-    const a = render(<AnalyzePage />);
+    fireEvent.click(uploadTab);
+    expect(screen.getByLabelText(/Project Name/i)).toBeInTheDocument();
+
+    fireEvent.click(githubTab);
+    expect(screen.getByLabelText(/Public GitHub PR URL/i)).toBeInTheDocument();
+
+    fireEvent.click(snippetTab);
+    expect(screen.getByLabelText(/Old Code/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/New Code/i)).toBeInTheDocument();
+  });
+
+  it('renders AnalyzePage empty state and SelfCheckDashboard 6-criteria view', () => {
+    const a = render(
+      <AnalysisProvider>
+        <AnalyzePage />
+      </AnalysisProvider>,
+    );
     expect(screen.getByRole('heading', { level: 1, name: /Analysis Workspace/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Run Controlled Demo/i })).toBeInTheDocument();
     a.unmount();
 
-    const s = render(<SelfCheckPage />);
-    expect(screen.getByRole('heading', { level: 1, name: /SelfCheck Verification/i })).toBeInTheDocument();
-    s.unmount();
+    render(
+      <SelfCheckDashboard
+        initialData={{
+          generatedAt: new Date().toISOString(),
+          overallReadiness: 'attention_required',
+          criteria: [
+            {
+              criterion: 'A. Code Quality',
+              checks: [{ id: 'ts', label: 'TS strict', status: 'passed', details: 'ok' }],
+            },
+            {
+              criterion: 'B. Security',
+              checks: [{ id: 'sec', label: 'Env isolation', status: 'needs_attention', details: 'keys unset' }],
+            },
+            {
+              criterion: 'F. Problem Alignment',
+              checks: [{ id: 'lang', label: 'Registry', status: 'passed', details: 'ok' }],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText('A. Code Quality')).toBeInTheDocument();
+    expect(screen.getByText('B. Security')).toBeInTheDocument();
+    expect(screen.getByText('F. Problem Alignment')).toBeInTheDocument();
+    expect(screen.getByText('Needs Attention')).toBeInTheDocument();
+  });
+
+  it('renders ImpactGraph accessible table fallback, Security panel, and Report test status', () => {
+    render(
+      <>
+        <ImpactGraphPanel
+          nodes={[
+            {
+              id: 'fn:a.ts:fn',
+              label: 'verifyToken',
+              filePath: 'src/auth.ts',
+              kind: 'function',
+              impactState: 'changed',
+              source: 'deterministic',
+              confidence: 0.98,
+            },
+          ]}
+          edges={[]}
+          affectedModulesCount={1}
+        />
+        <SecurityAndDependenciesPanel
+          secretsRedactedCount={1}
+          findings={[
+            {
+              id: 's1',
+              category: 'secret_exposure',
+              severity: 'critical',
+              title: 'Exposed Key',
+              filePath: 'src/auth.ts',
+              line: 3,
+              evidence: '[REDACTED:stripe_secret_key:123456]',
+              remediation: 'Use env vars.',
+              confidence: 0.97,
+              source: 'deterministic',
+              verificationStatus: 'verified',
+            },
+          ]}
+          manifestsScanned={['package.json']}
+          vulnerabilities={[]}
+        />
+        <EngineeringReportPanel
+          report={{
+            reportId: 'rep_1',
+            sourceType: 'demo_fixture',
+            projectName: 'demo',
+            generatedAt: new Date().toISOString(),
+            executiveSummary: {
+              headline: '1 changed file',
+              overallRiskLevel: 'high',
+              riskScore: 65,
+              summaryText: 'Summary text',
+              aiStatus: 'completed',
+            },
+            languages: { detected: [], limitations: [] },
+            diff: { files: [] },
+            impact: { nodes: [], edges: [], affectedModulesCount: 1 },
+            security: { secretsRedactedCount: 1, findings: [] },
+            dependencies: { manifestsScanned: ['package.json'], vulnerabilities: [] },
+            aiReasoning: {
+              status: 'completed',
+              changeExplanation: 'Summary text',
+              impactExplanations: [],
+              regressionTests: [
+                {
+                  id: 't1',
+                  title: 'Test invalid token',
+                  targetFile: 'src/auth.ts',
+                  priority: 'high',
+                  rationale: 'Verify rejection',
+                  executionStatus: 'recommended_not_executed',
+                  verificationStatus: 'verified',
+                },
+              ],
+              improvements: [],
+            },
+            confidenceAndLimitations: {
+              overallConfidence: 'high',
+              notes: [],
+              unverifiedFindingsRejected: 0,
+            },
+            recommendedActions: ['Rotate key'],
+          }}
+        />
+      </>,
+    );
+
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByText('verifyToken')).toBeInTheDocument();
+    expect(screen.getByText(/Recommended · Not Executed/i)).toBeInTheDocument();
+    expect(screen.getByText('[REDACTED:stripe_secret_key:123456]')).toBeInTheDocument();
   });
 });

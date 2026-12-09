@@ -352,6 +352,28 @@ export const OsvVulnerabilityDetailResponseSchema = z.object({
 });
 
 // -----------------------------------------------------------------------------
+// Analyze Endpoint Request Schemas
+// -----------------------------------------------------------------------------
+
+export const AnalyzeUploadJsonRequestSchema = z.object({
+  projectName: z.string().trim().min(1).max(120).optional(),
+  inputMode: z.enum(['upload', 'snippet']).optional(),
+  beforeFiles: z.array(CodeFileEntrySchema).max(200),
+  afterFiles: z.array(CodeFileEntrySchema).max(200),
+  includeAiExplanation: z.boolean().optional(),
+});
+
+export const AnalyzeGithubRequestSchema = z.object({
+  prUrl: z.string().trim().min(1).max(500),
+  includeAiExplanation: z.boolean().optional(),
+});
+
+export const AnalyzeDemoRequestSchema = z.object({
+  scenarioId: z.enum(['polyglot-auth-billing-change']).optional(),
+  includeAiExplanation: z.boolean().optional(),
+});
+
+// -----------------------------------------------------------------------------
 // SelfCheck Manifest Schema
 // -----------------------------------------------------------------------------
 

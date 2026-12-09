@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
@@ -17,7 +17,9 @@
   },
   "dependencies": {
     "@google/genai": "3.8.0",
+    "@xyflow/react": "13.0.3",
     "clsx": "2.1.1",
+    "fflate": "0.8.4",
     "lucide-react": "1.89.0",
     "next": "16.5.1",
     "react": "19.3.1",

@@ -24,6 +24,7 @@ const cspDirectives = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  serverExternalPackages: ['typescript'],
   turbopack: {
     root: path.resolve(process.cwd()),
   },

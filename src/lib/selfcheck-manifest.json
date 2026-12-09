@@ -1,0 +1,29 @@
+{
+  "generatedAt": "2026-12-09T07:07:00.000Z",
+  "checks": {
+    "tsStrict": {
+      "status": "passed",
+      "details": "npx tsc --noEmit passed with 0 errors (strict: true, noUncheckedIndexedAccess: true)."
+    },
+    "eslint": {
+      "status": "passed",
+      "details": "npm run lint (eslint .) passed with 0 errors and 0 warnings."
+    },
+    "vitest": {
+      "status": "passed",
+      "details": "npm run test (vitest run) passed 44/44 tests across 12 test files (0 failed, 0 skipped)."
+    },
+    "nextBuild": {
+      "status": "passed",
+      "details": "npm run build (next build --webpack) succeeded with all 11 App Router routes compiled."
+    },
+    "staticSecretScan": {
+      "status": "passed",
+      "details": "Scanned .next/static client bundle files; 0 secret-like strings or server env keys found."
+    },
+    "liveExternalApis": {
+      "status": "not_checked",
+      "details": "Unit/integration suites verified against mocked HTTP transports; live Gemini/GitHub/OSV network calls not executed without runtime keys."
+    }
+  }
+}
